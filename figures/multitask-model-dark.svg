@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif' role="img" aria-labelledby="title desc">
+<title id="title">The questionnaire-anchored multitask model</title>
+<desc id="desc">Each cough is encoded by frozen HeAR into 512 numbers, projected to 64, and a participant's coughs are pooled with attention into a 64-number summary. The questionnaire is imputed, standardised and mapped to 32 numbers. A fusion head on the 96 joined numbers outputs the probability of TB, which is referred if it exceeds a threshold set for 90 percent sensitivity. During training only, an audio head and a questionnaire head add auxiliary losses with weight 0.3, each cough is drawn from its clean or augmented embeddings, and people are reweighted so every country has a 50 percent TB rate. 39,524 trained parameters; HeAR is frozen.</desc>
+<defs><marker id="mt-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#898781"/></marker></defs>
+<rect width="1000" height="600" rx="16" fill="#1a1a19"/>
+<text x="28.0" y="44.0" font-size="12" font-weight="700" fill="#898781" text-anchor="start">(a) COUGH BRANCH · one summary per person</text>
+<rect x="28" y="92" width="128" height="76" rx="10" fill="#232322" stroke="#383835" stroke-width="1.5"/>
+<text x="92.0" y="114.0" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Cough audio</text>
+<text x="92.0" y="136.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace'>m × 0.5 s</text>
+<text x="92.0" y="155.0" font-size="10.5" font-weight="400" fill="#c3c2b7" text-anchor="middle">repeated to 2 s</text>
+<rect x="180" y="92" width="128" height="76" rx="10" fill="#4a4a47" stroke="#898781" stroke-width="1.5"/>
+<text x="244.0" y="114.0" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">HeAR (frozen)</text>
+<text x="244.0" y="136.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace'>m × 512</text>
+<text x="244.0" y="155.0" font-size="10.5" font-weight="400" fill="#c3c2b7" text-anchor="middle">ViT-L, ~300 M params</text>
+<rect x="332" y="92" width="128" height="76" rx="10" fill="#16375e" stroke="#3987e5" stroke-width="1.5"/>
+<text x="396.0" y="114.0" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Projection</text>
+<text x="396.0" y="136.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace'>512 → 64</text>
+<text x="396.0" y="155.0" font-size="10.5" font-weight="400" fill="#c3c2b7" text-anchor="middle">LayerNorm · Linear · GELU</text>
+<rect x="484" y="92" width="128" height="76" rx="10" fill="#16375e" stroke="#3987e5" stroke-width="1.5"/>
+<text x="548.0" y="114.0" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Attention</text>
+<text x="548.0" y="136.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace'>64 → 32 → 1</text>
+<text x="548.0" y="155.0" font-size="10.5" font-weight="400" fill="#c3c2b7" text-anchor="middle">tanh · softmax over coughs</text>
+<rect x="636" y="92" width="128" height="76" rx="10" fill="#16375e" stroke="#3987e5" stroke-width="1.5"/>
+<text x="700.0" y="114.0" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Pool Σ αᵢⱼ zᵢⱼ</text>
+<text x="700.0" y="136.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace'>hᵢ ∈ ℝ⁶⁴</text>
+<text x="700.0" y="155.0" font-size="10.5" font-weight="400" fill="#c3c2b7" text-anchor="middle">person summary</text>
+<line x1="158.0" y1="130.0" x2="177.0" y2="130.0" stroke="#898781" stroke-width="1.5" marker-end="url(#mt-arrow)"/>
+<line x1="310.0" y1="130.0" x2="329.0" y2="130.0" stroke="#898781" stroke-width="1.5" marker-end="url(#mt-arrow)"/>
+<line x1="462.0" y1="130.0" x2="481.0" y2="130.0" stroke="#898781" stroke-width="1.5" marker-end="url(#mt-arrow)"/>
+<line x1="614.0" y1="130.0" x2="633.0" y2="130.0" stroke="#898781" stroke-width="1.5" marker-end="url(#mt-arrow)"/>
+<text x="28.0" y="286.0" font-size="12" font-weight="700" fill="#898781" text-anchor="start">(b) QUESTIONNAIRE BRANCH</text>
+<rect x="28" y="300" width="128" height="76" rx="10" fill="#232322" stroke="#383835" stroke-width="1.5"/>
+<text x="92.0" y="322.0" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Questionnaire</text>
+<text x="92.0" y="344.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace'>9 or 13 items</text>
+<text x="92.0" y="363.0" font-size="10.5" font-weight="400" fill="#c3c2b7" text-anchor="middle">age, sex, HIV, cough…</text>
+<rect x="180" y="300" width="128" height="76" rx="10" fill="#232322" stroke="#383835" stroke-width="1.5"/>
+<text x="244.0" y="322.0" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Impute + scale</text>
+<text x="244.0" y="344.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace'>median · z</text>
+<text x="244.0" y="363.0" font-size="10.5" font-weight="400" fill="#c3c2b7" text-anchor="middle">training statistics only</text>
+<rect x="332" y="300" width="128" height="76" rx="10" fill="#16375e" stroke="#3987e5" stroke-width="1.5"/>
+<text x="396.0" y="322.0" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Linear + GELU</text>
+<text x="396.0" y="344.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace'>9 → 32</text>
+<text x="396.0" y="363.0" font-size="10.5" font-weight="400" fill="#c3c2b7" text-anchor="middle">dropout 0.2</text>
+<rect x="636" y="300" width="128" height="76" rx="10" fill="#16375e" stroke="#3987e5" stroke-width="1.5"/>
+<text x="700.0" y="322.0" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Questionnaire</text>
+<text x="700.0" y="344.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace'>gᵢ ∈ ℝ³²</text>
+<text x="700.0" y="363.0" font-size="10.5" font-weight="400" fill="#c3c2b7" text-anchor="middle">summary</text>
+<line x1="158.0" y1="338.0" x2="177.0" y2="338.0" stroke="#898781" stroke-width="1.5" marker-end="url(#mt-arrow)"/>
+<line x1="310.0" y1="338.0" x2="329.0" y2="338.0" stroke="#898781" stroke-width="1.5" marker-end="url(#mt-arrow)"/>
+<line x1="462.0" y1="338.0" x2="633.0" y2="338.0" stroke="#898781" stroke-width="1.5" marker-end="url(#mt-arrow)"/>
+<text x="806.0" y="44.0" font-size="12" font-weight="700" fill="#898781" text-anchor="start">(c) FUSION AND DECISION</text>
+<rect x="806" y="196" width="150" height="76" rx="10" fill="#4a2614" stroke="#d95926" stroke-width="1.5"/>
+<text x="881.0" y="218.0" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Fusion head</text>
+<text x="881.0" y="240.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace'>96 → 32 → 1</text>
+<text x="881.0" y="259.0" font-size="10.5" font-weight="400" fill="#c3c2b7" text-anchor="middle">on [hᵢ ; gᵢ], GELU</text>
+<rect x="806" y="314" width="150" height="74" rx="10" fill="#199e70" stroke="#199e70" stroke-width="1.5"/>
+<text x="881.0" y="336.0" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">P(TB) = ŷᶠ</text>
+<text x="881.0" y="358.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace'>refer if ≥ τ</text>
+<text x="881.0" y="377.0" font-size="10.5" font-weight="400" fill="#ffffff" text-anchor="middle">τ set for 90 % sensitivity</text>
+<line x1="881.0" y1="274.0" x2="881.0" y2="311.0" stroke="#898781" stroke-width="1.5" marker-end="url(#mt-arrow)"/>
+<rect x="806" y="88" width="150" height="62" rx="10" fill="#1a1a19" stroke="#898781" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="881.0" y="110.0" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Audio head</text>
+<text x="881.0" y="132.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace'>64 → 1</text>
+<rect x="806" y="396" width="150" height="62" rx="10" fill="#1a1a19" stroke="#898781" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="881.0" y="418.0" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">Question head</text>
+<text x="881.0" y="440.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle" font-family='ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace'>32 → 1</text>
+<text x="881.0" y="144.0" font-size="10.5" font-weight="400" fill="#898781" text-anchor="middle">training only</text>
+<text x="881.0" y="452.0" font-size="10.5" font-weight="400" fill="#898781" text-anchor="middle">training only</text>
+<path d="M766.0,130.0 L784.5,130.0 L784.5,222.0 L803.0,222.0" fill="none" stroke="#898781" stroke-width="1.5" marker-end="url(#mt-arrow)"/>
+<path d="M766.0,338.0 L784.5,338.0 L784.5,246.0 L803.0,246.0" fill="none" stroke="#898781" stroke-width="1.5" marker-end="url(#mt-arrow)"/>
+<line x1="766.0" y1="116.0" x2="803.0" y2="112.0" stroke="#898781" stroke-width="1.5" marker-end="url(#mt-arrow)"/>
+<path d="M766.0,352.0 L784.5,352.0 L784.5,427.0 L803.0,427.0" fill="none" stroke="#898781" stroke-width="1.5" marker-end="url(#mt-arrow)"/>
+<rect x="28" y="478" width="944" height="104" rx="12" fill="#4a2614" stroke="#d95926" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="46.0" y="504.0" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="start">Training only</text>
+<text x="46.0" y="528.0" font-size="11.5" font-weight="400" fill="#c3c2b7" text-anchor="start">Augmented copies: each epoch, every cough is drawn from its clean HeAR vector or one of four augmented copies (Stage 2 bank).</text>
+<text x="46.0" y="548.0" font-size="11.5" font-weight="400" fill="#c3c2b7" text-anchor="start">Rebalancing: person weights wᵢ = n꜀ / (2 n꜀,ᵧ), so every training country has a 50 % TB rate and recognising a country earns nothing.</text>
+<text x="46.0" y="568.0" font-size="11.5" font-weight="400" fill="#c3c2b7" text-anchor="start">Loss: L = ℓ(ŷᶠ, y) + 0.3 · [ ℓ(ŷᵃ, y) + ℓ(ŷ𝑞, y) ]  (Gradient Blending). AdamW 1e-3, 3 seeds averaged. 39,524 trained parameters; HeAR frozen.</text>
+</svg>

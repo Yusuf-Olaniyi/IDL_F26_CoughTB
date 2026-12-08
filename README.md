@@ -1,811 +1,608 @@
-# Does Cough Audio Add Value Under Country Shift?
+# Beyond the Country Shortcut
 
-**Tuberculosis triage from cough recordings across CODA TB DREAM (7 countries), Zambia CIDRZ and Kenya TBscreen**
+**Multitask fusion of health acoustic embeddings and symptom questionnaires for TB triage**
 
 Martin Koome · Odunayo Akinlade · Yusuf Olaniyi · Michael Quaicoe
 Carnegie Mellon University · 11-785 Introduction to Deep Learning (Fall 2026) · Course project
+📄 [Final report](docs/final_report.pdf) · [Midterm progress report](docs/progress_report.pdf) · [Notebook index](notebooks/README.md)
 
-Smartphone cough recordings have been proposed as a cheap, specimen-free way to screen for
-tuberculosis (TB), but models that work in one study often fail in another. We ask whether
-cough audio adds anything to the questions a health worker already asks **when the model is
-used in a country it was not built in**. The outcome is the paired gain
-Δ = AUROC(questions + cough) − AUROC(questions) on the same held-out people.
+Recording a cough on a smartphone could offer a cheap tuberculosis (TB) triage test that needs
+no sputum sample, but published accuracies are rarely tested in countries that contributed no
+training data. We ask whether cough audio adds value to a routine symptom questionnaire **in
+countries a model has never seen**, using leave-one-country-out evaluation on CODA TB DREAM
+(1,082 participants, seven countries) and two independent cohorts from Zambia and Kenya.
 
-**Where we stand (10 November 2026).** Baselines are complete on all three datasets, and each
-one reproduces the published result it can be compared with. On CODA, holding out one country
-at a time, **adding the cough gains +0.008 AUROC (95 % CI −0.00 to +0.02, p = 0.12)**. In
-Madagascar it *lowers* AUROC by 0.076, and inside a new country the cough alone scores
-**0.506**, essentially a coin flip. Meanwhile a linear probe can name the **country from a single
-cough at AUROC 0.90**, even though every CODA site used the same app. Recording context, not
-disease, dominates what the cough features encode.
+Cough-only scores turn out to be largely a **country shortcut**, and the country cannot be
+removed from a cough without also removing TB information. We therefore build a
+**questionnaire-anchored multitask model** that fuses frozen HeAR embeddings with the
+questionnaire without being misled by the cough. It was never significantly worse than the best
+single source in any of six settings, matched the questionnaire inside CODA's held-out
+countries, and in a **pre-registered external test improved on it in Zambia: AUROC 0.749 against
+0.696 (+0.053, 95 % CI +0.020 to +0.086)**, most for people with few classic symptoms.
 
 <p align="left">
-  <img alt="PyTorch" src="https://img.shields.io/badge/PyTorch-VGGish-EE4C2C?logo=pytorch&logoColor=white">
-  <img alt="librosa" src="https://img.shields.io/badge/librosa-log--mel%20%7C%20MFCC-4B8BBE">
-  <img alt="scikit-learn" src="https://img.shields.io/badge/scikit--learn-logistic%20regression-F7931E?logo=scikitlearn&logoColor=white">
+  <img alt="PyTorch" src="https://img.shields.io/badge/PyTorch-multitask%20model-EE4C2C?logo=pytorch&logoColor=white">
+  <img alt="HeAR" src="https://img.shields.io/badge/encoder-HeAR%20(frozen)-4285F4">
+  <img alt="scikit-learn" src="https://img.shields.io/badge/scikit--learn-probes%20%26%20baselines-F7931E?logo=scikitlearn&logoColor=white">
   <img alt="Kaggle" src="https://img.shields.io/badge/run%20on-Kaggle%20GPU-20BEFF?logo=kaggle&logoColor=white">
-  <img alt="Datasets" src="https://img.shields.io/badge/datasets-CODA%20%C2%B7%20Zambia%20%C2%B7%20Kenya-6E4C9E">
-  <img alt="Status" src="https://img.shields.io/badge/status-baselines%20complete%2C%20Week%201%20of%204-1baf7a">
+  <img alt="Pre-registered" src="https://img.shields.io/badge/Gate%204-pre--registered%20(SHA--256)-6E4C9E">
+  <img alt="Zambia gain" src="https://img.shields.io/badge/Zambia%20%CE%94AUROC-%2B0.053-1baf7a">
 </p>
 
 > **Data notice.** CODA TB DREAM is a controlled-access dataset. This repository contains **code
-> and aggregate results only**: no audio, embeddings, participant-level tables or predictions
-> from any dataset. See [Datasets and data governance](#3-datasets-and-data-governance) before
-> sharing this repository more widely.
+> and aggregate results only**: no audio, embeddings, participant-level tables or predictions from
+> any dataset. See [Data and data governance](#3-data-and-data-governance) before sharing it.
 
 ---
 
-## Key findings so far
-
-| # | Finding | Evidence |
-|---|---|---|
-| 1 | **The pipeline is sound.** All three datasets reproduce published results. | Zambia VGGish 0.740 vs 0.755 published; Kenya fine-tuned VGGish 0.658 per cough vs 0.661; CODA cough 0.684 vs the challenge's 0.69–0.74 |
-| 2 | **The questions carry most of the signal.** | CODA questions alone 0.731; with CODA's four extra variables 0.810, already inside the challenge's cough + clinical range (0.78–0.83) |
-| 3 | **Within one population the cough gain is real but tiny.** | CODA random split Δ = +0.014 (+0.00 to +0.02, p = 0.01); Zambia +0.019; Kenya −0.006 |
-| 4 | **In a new country the gain disappears, and can reverse.** | CODA leave-one-country-out Δ = +0.008 (p = 0.12); Madagascar −0.076 (−0.12 to −0.04) |
-| 5 | **Inside a new country the cough alone is near chance.** | Mean within-country cough AUROC 0.506 (VGGish), 0.535 (spectrogram), 0.546 (MFCC) |
-| 6 | **A cough reveals its recording context far better than TB.** | Phone in Zambia 0.99; Zambia vs Kenya 0.986; country within CODA 0.90–0.94; TB from the same features 0.65–0.68 |
-| 7 | **The questions also travel imperfectly, but lose less.** | CODA questions drop 0.04 to a new country; the cough drops 0.13–0.18 |
-| 8 | **Decision thresholds do not travel.** | A 90 %-sensitivity threshold set on six countries clears 0 % of non-TB patients in Madagascar and 7 % in Uganda |
+## The model at a glance
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="figures/gain-forest-dark.svg">
-  <img alt="Forest plot of the gain from adding the cough to the questionnaire, with 95 % DeLong intervals. Same-population settings: Zambia +0.019, Kenya −0.006, CODA random split +0.014. New-country settings: Zambia to Kenya −0.016, Kenya to Zambia −0.003, CODA leave-one-country-out pooled +0.008, CODA held-out Madagascar −0.076 with an interval entirely below zero." src="figures/gain-forest-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="figures/multitask-model-dark.svg">
+  <img alt="The multitask model for one participant. Each cough is encoded by frozen HeAR into 512 numbers, projected to 64, and the participant's coughs are pooled with attention into a 64-number summary. The questionnaire is imputed, standardised and mapped to 32 numbers. A fusion head on the 96 joined numbers outputs P(TB), and the person is referred if it exceeds a threshold set for 90 percent sensitivity. During training only, an audio head and a questionnaire head add auxiliary losses, each cough is drawn from its clean or augmented embeddings, and people are reweighted so every country has a 50 percent TB rate." src="figures/multitask-model-light.svg" width="100%">
 </picture>
+
+| Result | Evidence | Notebook |
+|---|---|---|
+| **Cough-only accuracy is largely a country shortcut** | Cough AUROC 0.68 with countries mixed, 0.51–0.55 inside a country; a probe names the country from one cough (0.90–0.98); only the questionnaire tracks bacterial load | [04](notebooks/phase1_diagnosis/04_coda_leave_one_country_out.ipynb), [04c](notebooks/phase1_diagnosis/04c_coda_bacterial_load.ipynb), [05](notebooks/phase1_diagnosis/05_hear_encoders.ipynb) |
+| **TB information is weak and diffuse; country information is everywhere** | No frequency band carries TB on its own (0.48–0.53); country probe 0.82–0.98 in every band | [08](notebooks/phase2_multitask/08_stage1_spectral_analysis.ipynb) |
+| **Augmentation hides the country only at a cost to TB** | All nine augmentations together: country probe −0.28, TB −0.04 | [09](notebooks/phase2_multitask/09_stage2_augmentation_and_hear_bank.ipynb) |
+| **Inside CODA, no fusion beats the questionnaire** | Multitask 0.755 against 0.755 inside held-out countries, under every loss | [11](notebooks/phase2_multitask/11_stage3_multitask_model.ipynb) |
+| **In Zambia the multitask model beats the questionnaire** (pre-registered) | +0.053 (+0.020, +0.086), and on each of three phones; not at transferred thresholds; not in Kenya | [12](notebooks/phase2_multitask/12_gate4_external_test.ipynb) |
+| **Joint training matters; attention, losses and auxiliary losses do not** | Multitask beats stacking the same sources by +0.028 (+0.004, +0.053) | [11](notebooks/phase2_multitask/11_stage3_multitask_model.ipynb), [14](notebooks/ablations/14_gate4_followup_c1_c3.ipynb) |
 
 ---
 
 ## Contents
 
-1. [Motivation and research question](#1-motivation-and-research-question)
-2. [Background and related work](#2-background-and-related-work)
-3. [Datasets and data governance](#3-datasets-and-data-governance)
-4. [The four notebooks](#4-the-four-notebooks)
-5. [Shared methods](#5-shared-methods)
-6. [Part I · Zambia CIDRZ: pipeline and baselines](#6-part-i--zambia-cidrz-pipeline-and-baselines)
-7. [Part II · Kenya TBscreen: a second country](#7-part-ii--kenya-tbscreen-a-second-country)
-8. [Part III · CODA: leave-one-country-out](#8-part-iii--coda-leave-one-country-out)
-9. [Synthesis across the three datasets](#9-synthesis-across-the-three-datasets)
-10. [Discussion, limitations and risks](#10-discussion-limitations-and-risks)
-11. [Roadmap: the final four weeks](#11-roadmap-the-final-four-weeks)
-12. [Repository structure](#12-repository-structure)
-13. [Reproducing the results](#13-reproducing-the-results)
-14. [References](#14-references)
-15. [Acknowledgements](#15-acknowledgements)
+1. [Problem and research question](#1-problem-and-research-question)
+2. [Study design](#2-study-design)
+3. [Data and data governance](#3-data-and-data-governance)
+4. [The multitask model](#4-the-multitask-model)
+5. [Main pipeline, stage by stage](#5-main-pipeline-stage-by-stage)
+6. [Ablations and alternatives](#6-ablations-and-alternatives)
+7. [Phase I: what do cough models learn?](#7-phase-i-what-do-cough-models-learn)
+8. [Discussion and limitations](#8-discussion-and-limitations)
+9. [Repository structure](#9-repository-structure)
+10. [Reproducing the results](#10-reproducing-the-results)
+11. [References](#11-references)
+12. [Team and acknowledgements](#12-team-and-acknowledgements)
 
 ---
 
-## 1. Motivation and research question
+## 1. Problem and research question
 
-TB is the leading infectious cause of death worldwide, and confirming it usually requires
-sputum and a laboratory. The WHO has therefore prioritised a **non-sputum triage test** that
-decides who should be sent for confirmation, with a target of **≥ 90 % sensitivity and
-≥ 70 % specificity** [1]. Cough-based models look promising inside a single study: the CODA TB
-DREAM Challenge reported AUROC 0.78 to 0.83 for cough combined with routine clinical
-variables [2]. Yet external validation in Peru reported only 0.48 to 0.62 [3], and a
-cross-dataset study found that learned cough representations cluster **by recording device
-rather than by TB status** [4]. The clinics that would benefit most never contributed
-training data, which is exactly where current models are least reliable.
+TB is the leading infectious cause of death worldwide, and confirming it requires sputum and a
+laboratory. The WHO has prioritised a non-sputum **triage test** with at least **70 % specificity
+at 90 % sensitivity** [1]. The CODA TB DREAM Challenge reported AUROC 0.78–0.83 for cough plus
+clinical variables [2], yet the same models reached only 0.48–0.62 in Peru [3], and learned cough
+representations cluster by recording device rather than by TB status [4].
 
-**Research question.** When an entire country is excluded from model development, does adding
-cough audio to routine clinical questions improve TB triage? Do health-specific encoders (HeAR,
-OPERA) change the answer, and does adapting the encoder help or hurt in the held-out country?
+Two questions follow that standard evaluation does not separate:
 
-**Quantity of interest.** The paired gain on the same held-out patients:
+1. **What does a cough model learn** when trained on countries whose TB rates range from 10 % to
+   48 %? A model that recognises the country can look accurate on pooled data without hearing any disease.
+2. **Does the cough add anything** to the questionnaire a clinic already uses?
 
-$$\Delta = \mathrm{AUROC}(\text{questionnaire} + \text{cough}) - \mathrm{AUROC}(\text{questionnaire})$$
+The quantity of interest is the **paired gain on the same people from a setting the model has
+never seen**, measured inside each setting so that recognising it cannot help:
 
-**Design choices fixed in the proposal**, all still in use:
+$$\mathrm{AUROC}_c(s) = \frac{1}{|P_c|\,|N_c|}\sum_{i\in P_c}\sum_{k\in N_c}\Big[\mathbb{1}(s_i > s_k) + \tfrac12\,\mathbb{1}(s_i = s_k)\Big], \qquad \overline{\mathrm{AUROC}}(s) = \frac{1}{|C|}\sum_{c\in C}\mathrm{AUROC}_c(s)$$
 
-1. The gain Δ, not the AUROC, is the outcome, measured on the same people with DeLong intervals.
-2. **Leave-one-country-out on CODA** is the main test: train on six countries, test on the seventh.
-3. Health-specific audio encoders (HeAR, OPERA) are compared with general audio features (VGGish,
-   spectrogram and MFCC summaries).
-4. Frozen versus adapted encoders: does fine-tuning help in a new country, or does it learn the
-   training countries?
+$$\Delta = \overline{\mathrm{AUROC}}\big(s^{\text{fused}}\big) - \overline{\mathrm{AUROC}}\big(s^{\text{questionnaire}}\big)$$
 
-While CODA access was pending we built and validated the pipeline on two other datasets, Zambia
-and Kenya. They now serve as **external test countries**.
+Because $\mathrm{AUROC}_c$ only compares people from the same country, a score that merely encodes
+a country's TB rate earns 0.5. The **operating point** is a threshold set on validation or
+out-of-fold predictions for 90 % sensitivity, then frozen.
 
-## 2. Background and related work
+## 2. Study design
 
-- **Zhang et al. [4]** are our closest reference. Across CODA, TBscreen and Zambia they report a
-  within-Zambia AUROC of **0.755 ± 0.056** for a mel-spectrogram VGGish model and
-  **0.767 ± 0.025** for logistic regression on clinical variables, and suggest, without testing
-  it, that clinical variables could be a stable baseline to which audio adds information.
-- **CODA TB DREAM** [2, 13]: challenge teams reached 0.69–0.74 for cough alone and 0.78–0.83 for
-  cough plus clinical data; the Peru external test reached only 0.48–0.62 [3].
-- **TBscreen** [5] (Kenya): fine-tuned VGGish 0.661 per cough and 0.744 per participant; their
-  main scalogram ResNet18 reaches 0.793 per cough.
-- **Candidate encoders.** HeAR, pretrained on 313 million unlabelled body-sound clips [7], and
-  OPERA, an open respiratory encoder never benchmarked on TB [8]. LoRA [9] adapts them cheaply.
-- **Confounding in cough AI.** COVID-19 cough classifiers fell from AUROC 0.85 to 0.62 once
-  confounders were matched [10]. We follow the participant-disjoint cross-validation of [11].
-- **Multimodal TB work.** HeAR has been combined with CODA clinical data [12], but with
-  clip-level predictions on a balanced subset. We instead measure the *additional* value of
-  audio for the *same* held-out patients.
+```mermaid
+flowchart LR
+    P1["Phase I<br/>what do cough<br/>models learn?"] --> S1["Stage 1<br/>where do TB and<br/>country live?"]
+    S1 -- "Gate 1" --> S2["Stage 2<br/>can augmentation<br/>remove the country?"]
+    S2 -- "Gate 2" --> S3["Stage 3<br/>how to fuse the<br/>two sources?"]
+    S3 -- "Gate 3" --> G4["Gate 4<br/>confirmatory test<br/>Zambia and Kenya"]
+    G4 --> F["Follow-up<br/>(exploratory)<br/>what drives the gain?"]
+    classDef main fill:#fbe0d4,stroke:#eb6834,stroke-width:2px;
+    class S3,G4 main;
+```
 
-## 3. Datasets and data governance
+- **Leave one country out.** For each held-out group, logistic models train on the other five
+  groups; neural models train on four and early-stop on a **validation country** fixed in advance
+  (the training group with the most TB cases: Uganda in five of six folds, Madagascar when Uganda is
+  held out). The held-out group is never used for any choice.
+- **Gates.** Each stage ends with a gate whose decision rules were written **before** the stage ran.
+- **Synthetic validation.** Every analysis notebook was first run on a synthetic CODA with planted
+  effects (a TB sound at 1–2 kHz in the cough burst, country-specific phone colouring, background
+  noise, bandwidth, 60 Hz mains hum) and accepted only when it recovered them. Several rules were
+  corrected this way before any real run.
+- **Pre-registration.** Gate 4's hypotheses, models, training and threshold rules were written to
+  `gate4_protocol.json` and fingerprinted (SHA-256
+  `e42cc153fa083a24a8687eb982b86175e23fa3b1b5d8deb251211cf917449bb8`) **before** Zambia or Kenya
+  were read; the run then executed once. Everything after Gate 4 is labelled exploratory.
 
-| | **CODA TB DREAM** | **Zambia CIDRZ** | **Kenya TBscreen** |
-|---|---|---|---|
-| Countries | Uganda, Philippines, Vietnam, Madagascar, South Africa, India, Tanzania | Zambia (Lusaka) | Kenya (Nairobi) |
-| Participants with coughs | 1,082 | 325 (analysis cohort) | 148 |
-| TB cases | 291 (27 %) | 57 (18 %) | 102 (69 %) |
-| Study design | Consecutive adults with cough, all tested for TB | Clinic attendees (triage population) | Case-control: TB against other respiratory illness |
-| Recordings | One app everywhere; 9,772 solicited coughs of 0.5 s | Three phones at once; 5,287 segmented coughs | Phone + two microphones in one room; natural and forced coughs |
-| Reference standard | Xpert MTB/RIF Ultra and culture | Xpert and culture | Per TBscreen protocol [5] |
-| Our role for it | **Main experiment** | Development set, external test country | External test country |
-| Notebook | 04 | 01, 02 | 03 |
+## 3. Data and data governance
 
-**Harmonising the questions.** All three datasets are reduced to the same **nine questions**:
-age, sex, smoking, HIV status, previous TB, cough duration, fever, weight loss and night
-sweats. Two definitions differ: smoking means *smoked in the last week* in CODA but *ever
-smoked* elsewhere, and unknown HIV status is treated as missing. CODA also has four extra
-variables (coughing blood, heart rate, temperature, BMI) that form an **extended questions**
-model used only within CODA.
+| Dataset | Countries | People | TB | Clips | Recording and design | Role |
+|---|---|---:|---:|---:|---|---|
+| CODA TB DREAM [6] | UG, PH, VN, MG, SA, IN, TZ | 1,082 | 291 | 9,772 | One Android app; solicited coughs; cohort | Development |
+| Zambia CIDRZ [10] | Zambia (two clinics) | 325 | 57 | 5,287 | Three phones at once; cohort | External (primary) |
+| Kenya TBscreen [5] | Kenya | 118 | 84 | 1,094 | Pixel phone; passive coughs; case-control | External |
 
-### Data access and what this repository contains
+- **Clips.** Every clip is prepared identically: the loudest 0.5 s window at 44.1 kHz, peak scaled
+  to 0.9, resampled to 16 kHz (HeAR's input rate) and repeated to 2 s for HeAR.
+- **Questionnaire.** Nine items shared by all datasets (age, sex, smoking, HIV status, previous TB,
+  cough duration, fever, weight loss, night sweats). CODA's **extended** set adds coughing blood,
+  heart rate, temperature and BMI. Items whose missingness differs between TB groups by more than
+  20 points are excluded, so a missing answer cannot act as a shortcut.
+- **Held-out groups.** Countries with fewer than 15 TB cases are merged: IN + TZ (205 people,
+  27 TB), MG (157, 75), PH (191, 19), SA (135, 28), UG (233, 78), VN (161, 64).
+- **Kenya.** 139 participants had Pixel recordings; 21 were lost because 209 audio files are
+  missing from storage, leaving 118 (84 TB).
 
-| Dataset | Access | In this repository |
+**Access and what this repository contains.** CODA is controlled-access through Synapse
+(`syn39711065`); all four members are certified and work under the team's data use statement.
+The notebooks run privately on Kaggle and read from a private Azure container through the secret
+`AZURE_STORAGE_CONNECTION_STRING`. This repository holds code, aggregate result tables and figures
+only. Embedded audio players have been removed from notebooks 01, 08 and 09, and `.gitignore`
+blocks audio, features, bundles, weights and participant-level files. **Keep the repository
+private** until CODA's conditions for publications have been checked.
+
+## 4. The multitask model
+
+*Notebook [11](notebooks/phase2_multitask/11_stage3_multitask_model.ipynb), Step 3 (report §3.7 and Figure 2).*
+
+**Cough branch.** Each cough's frozen HeAR embedding $e_{ij}\in\mathbb{R}^{512}$ is projected to 64
+dimensions, and a person's $m_i$ coughs are pooled with attention [19]:
+
+$$z_{ij} = \mathrm{GELU}\big(W\,\mathrm{LN}(e_{ij}) + b\big)\in\mathbb{R}^{64}, \qquad
+\alpha_{ij} = \frac{\exp\big(w^\top \tanh(V z_{ij})\big)}{\sum_{l=1}^{m_i}\exp\big(w^\top \tanh(V z_{il})\big)}, \qquad
+h_i = \sum_{j=1}^{m_i}\alpha_{ij}\,z_{ij}$$
+
+**Questionnaire branch** $g_i = \mathrm{GELU}(W_q q_i)\in\mathbb{R}^{32}$, and a **fusion head** on both summaries
+whose 32 hidden units each mix cough and questionnaire features, so it can learn combinations that stacking cannot:
+
+$$\hat y^{f}_i = \sigma\Big(v^\top\,\mathrm{GELU}\big(W_f[h_i; g_i] + b_f\big) + b_v\Big)$$
+
+**Loss.** Following Gradient Blending [18], each branch keeps an auxiliary head and loss so the
+stronger questionnaire cannot drown out the cough branch:
+
+$$\mathcal{L} = \ell\big(\hat y^{f}, y\big) + \lambda\Big[\ell\big(\hat y^{a}, y\big) + \ell\big(\hat y^{q}, y\big)\Big], \qquad \lambda = 0.3$$
+
+**Rebalanced training.** Person weights $w_i = n_{c(i)} / \big(2\,n_{c(i),y_i}\big)$ (normalised to
+mean one) give every training country a weighted TB rate of 50 %, so recognising a high-TB country
+earns nothing. **Augmented copies:** each epoch, every cough is drawn from its clean HeAR vector or
+one of four augmented copies from the Stage 2 bank.
+
+| Component | Layers | Output per person |
 |---|---|---|
-| CODA TB DREAM [13] | **Controlled access** through Synapse (project `syn39711065`). All four team members are certified, and the data are used under our data use statement. | Code and **aggregate** outputs only: counts per country, AUROCs, intervals, figures, and the variable names from the data dictionary. |
-| Zambia CIDRZ [7] | Kaggle dataset `googlehealthai/google-health-ai` | Code, aggregate outputs and figures. |
-| Kenya TBscreen [5] | Read from the team's private storage | Code, aggregate outputs and figures. |
+| HeAR encoder | ViT-L (`google/hear-pytorch`), **frozen** (~300 M parameters, not trained) | $m_i \times 512$ |
+| Projection | LayerNorm, Linear 512 → 64, GELU | $m_i \times 64$ |
+| Attention pooling | Linear 64 → 32, tanh, Linear 32 → 1, softmax over the person's coughs | $h_i \in \mathbb{R}^{64}$ |
+| Audio head *(training only)* | Linear 64 → 1 | $\hat y^{a}_i$ |
+| Questionnaire branch | Median imputation + standardisation; Linear 9 → 32 (13 → 32 extended), GELU, dropout 0.2 | $g_i \in \mathbb{R}^{32}$ |
+| Question head *(training only)* | Linear 32 → 1 | $\hat y^{q}_i$ |
+| Fusion head | Linear 96 → 32, GELU, Linear 32 → 1, sigmoid | $\hat y^{f}_i = P(\text{TB})$ |
 
-Rules the team follows for every notebook and export:
-
-- **Never commit data.** No audio, spectrograms, embeddings, participant-level tables, per-participant
-  predictions or fold files (`coda_folds.csv` lists participant IDs). `.gitignore` blocks the common formats.
-- **Credentials stay out of code.** Storage access is read from the Kaggle secret
-  `AZURE_STORAGE_CONNECTION_STRING`; each member uses a personal, read-only, expiring token.
-- **Notebooks run privately on Kaggle**, and their export bundles contain aggregate tables and figures only.
-- **Keep this GitHub repository private** until CODA's conditions for publications (citation,
-  consortium acknowledgement, any review by data contributors) have been checked.
-
-## 4. The four notebooks
-
-| Notebook | Dataset | What it does | Runtime |
-|---|---|---|---|
-| [`01_zambia_baseline.ipynb`](notebooks/01_zambia_baseline.ipynb) | Zambia | Inventory, EDA, relabelling, recording audit, CLAP cough segmentation, cohort, shared folds, Baseline B (questions) and C1 (fine-tuned VGGish), paired comparison | GPU, ≈ 1.5–2 h full protocol |
-| [`02_embedding_analysis.ipynb`](notebooks/02_embedding_analysis.ipynb) | Zambia | Phone vs TB probes, t-SNE maps, site check, same-cough distances across phones, unseen-phone test | CPU, minutes |
-| [`03_kenya_tbscreen_baselines.ipynb`](notebooks/03_kenya_tbscreen_baselines.ipynb) | Kenya (+ Zambia) | Data map, harmonised questions, device pairing, verified stored spectrograms, baselines, fine-tuned VGGish reproduction, device probes, natural vs forced coughs, Zambia ↔ Kenya transfer | GPU, ≈ 0.9 h |
-| [`04_coda_leave_one_country_out.ipynb`](notebooks/04_coda_leave_one_country_out.ipynb) | CODA | Participant table, EDA by country, held-out groups, 9,772 coughs as 0.5 s clips, MFCC / spectrogram / VGGish representations, random split, **leave-one-country-out**, frozen thresholds, country probe | GPU for one step |
-
-All code cells in the four notebooks have been run and carry their outputs (notebook 04's
-final cell is empty).
-
-## 5. Shared methods
-
-**Three models, the same in every notebook.**
-
-| Model | Inputs | How |
-|---|---|---|
-| **B · questions only** | the nine shared questions (CODA: optionally the extended set) | Regularised logistic regression; variables whose missingness differs by more than 20 points between TB groups are excluded, because "missing" would act as a shortcut |
-| **Cough only** | one feature vector per cough | Linear probe (logistic regression) per cough; a participant's score is the mean (CODA, Kenya) or median (Zambia) over their coughs. Notebook 01 instead fine-tunes the full VGGish |
-| **A · questions + cough** | B's inputs plus the participant's out-of-fold cough score | Logistic regression; the cough score used in training comes from inner folds, so it is always a prediction for people the cough model did not see. A zero cough weight recovers B |
-
-**Cough representations.**
-
-| Representation | Size | Description |
-|---|---|---|
-| MFCC summary | 40 | Mean and spread of 20 MFCCs, the classic hand-crafted features (CODA) |
-| Spectrogram summary | 128 | Mean and spread of each of 64 mel bands; nothing learned |
-| VGGish (pretrained) | 128 | AudioSet-pretrained VGGish embedding [6], no TB training |
-| VGGish (fine-tuned) | — | End-to-end fine-tuning on TB (Zambia notebook 01, Kenya notebook 03) |
-| HeAR, OPERA | 512, — | Planned for Week 2 ([Roadmap](#11-roadmap-the-final-four-weeks)) |
-
-**Evaluation.**
-
-- **Participant-disjoint splits only.** A person's coughs never appear in both training and test data.
-- **AUROC per participant**, with bootstrap intervals. Paired differences between models on the
-  same people use **DeLong's test** [14].
-- **Frozen threshold.** The threshold for 90 % sensitivity is fixed on the training data and
-  applied unchanged to the test set, as a clinic would have to do.
-- **Pooled versus within-country AUROC.** Pooled ranks all held-out people together;
-  within-country computes AUROC inside each country and averages. If a model only recognises
-  countries with more TB, the pooled number looks good while the within-country number sits near 0.5.
-
----
-
-## 6. Part I · Zambia CIDRZ: pipeline and baselines
-
-The Zambia dataset was our development set. Every participant was recorded by **four devices
-at once** (an audio recorder and three phones: Pixel 3a, Galaxy A12, Galaxy A22), which makes
-it possible to isolate the effect of the device.
-
-### 6.1 Exploratory analysis
-
-<p align="center">
-  <img alt="Left: TB prevalence by clinic, 4.9 % at Chainda, 8.2 % at Chawama and 15.5 % at Kanyama. Right: share answering yes to each questionnaire item by TB status, with cough over four weeks, male sex and weight loss showing the largest differences." src="figures/eda_participants.png" width="100%">
-</p>
-
-The metadata cover **1,828 adults** from three Lusaka clinics and **1,481 session recordings**.
-TB prevalence differs sharply by clinic (all participants):
-
-| Clinic | Participants | TB-positive | Prevalence |
-|---|---:|---:|---:|
-| Chainda-South | 223 | 11 | 4.9 % |
-| Chawama | 748 | 61 | 8.2 % |
-| Kanyama | 857 | 133 | 15.5 % |
-
-**The questionnaire is a strong opponent.** Several answers separate TB-positive from
-TB-negative participants clearly, while HIV status and previous TB barely differ:
-
-| Item | TB-negative | TB-positive |
-|---|---:|---:|
-| Cough > 4 weeks | 19 % | 49 % |
-| Male | 43 % | 72 % |
-| Weight loss | 58 % | 82 % |
-| Smoker | 26 % | 50 % |
-| Night sweats | 35 % | 56 % |
-| Fever | 33 % | 52 % |
-| Previous TB | 16 % | 18 % |
-| HIV positive | 35 % | 36 % |
-
-**The devices sound different.** The same cough recorded at the same moment looks different on
-each device; Phone C (high tier) keeps far more energy above 5 kHz than the others.
-
-<p align="center">
-  <img alt="One recording session on four devices, time-aligned: waveforms on the left, mel spectrograms on the right. The coughs line up in time, but each device shows a different frequency response and background level." src="figures/notebook/session_four_devices.png" width="100%">
-</p>
-<p align="center">
-  <img alt="Average normalised spectrum of cough clips per device. Curves agree below 5 kHz; above it Phone C keeps several dB more energy than the recorder and Phones A and B." src="figures/notebook/device_spectra.png" width="720">
-</p>
-
-<details>
-<summary><b>More Zambia EDA</b> (age, cough duration, missingness, device coverage, session length)</summary>
-
-<p align="center"><img alt="TB prevalence by site and age distribution by TB status." src="figures/notebook/eda_prevalence_age.png" width="100%"></p>
-<p align="center"><img alt="Share answering yes by TB status, and reported cough duration within each TB group." src="figures/notebook/eda_symptoms_cough_duration.png" width="100%"></p>
-<p align="center"><img alt="Missing values per clinical variable: all nine model variables are almost complete." src="figures/notebook/eda_missingness.png" width="560"></p>
-<p align="center"><img alt="Which devices recorded each participant; most were recorded on all three phones." src="figures/notebook/eda_device_coverage.png" width="620"></p>
-<p align="center"><img alt="Session length per device, roughly 40 to 50 seconds for every device." src="figures/notebook/eda_session_length.png" width="620"></p>
-<p align="center"><img alt="Mel spectrograms of the same session on Phone A and Phone C: Phone A carries low-pitched background noise that Phone C does not." src="figures/session_phoneA_phoneC.png" width="620"></p>
-
-All nine clinical variables are close to complete: 1,823 participants (205 TB-positive) have
-every variable and a label, matching Zhang et al.
-
-</details>
-
-### 6.2 Data preparation pipeline
-
-Nothing in the Zambia release is pre-cut into coughs or pre-linked to labels; the file path is
-the only link between a sound and a person.
-
-1. **Relabelling.** Zhang et al.'s **62 published filename corrections** (54 files changed),
-   with chained entries resolved by looking each file up once by its original name.
-2. **Recording audit (our addition).** Four devices recording one session line up closely under
-   cross-correlation; a file holding someone else's session lines up with nothing. With a match
-   threshold of 0.15 (unrelated pairs: median 0.038, 99th percentile 0.092), the audit
-   **confirmed 357 of 363 participants** and removed **seven foreign or unmatched files**.
-3. **Cough segmentation** with Zhang et al.'s CLAP-based extractor [4, 15]: align the devices,
-   label 2-s windows zero-shot as cough / talking / noise, trim the three single coughs and the
-   multi-cough burst, and keep clips under 1 s **cut at the same times on every device**, so clip
-   *k* is the same physical cough on every phone. Output: 7,314 clips from 359 participants.
-4. **Analysis cohort.** Chawama and Kanyama, Phones A, B and C: **325 participants (57 TB),
-   5,287 clips**, within a few percent of Zhang et al.'s published counts.
-5. **Model input.** Pad or crop to 0.96 s; 64-band log-mel spectrogram (25 ms window, 10 ms hop,
-   100–8,000 Hz) → `64 × 97`, resized to `96 × 64`. Training clips only are balanced over
-   phone × site × TB (917 per cell) and augmented (pitch shift, speed perturbation, noise).
-
-<p align="center">
-  <img alt="Similarity histogram from the recording audit: different-participant pairs cluster near 0.04, same-participant pairs spread from 0.3 to 0.8, with the 0.15 threshold in the empty gap; 357 participants consistent." src="figures/notebook/audit_similarity.png" width="100%">
-</p>
-<p align="center">
-  <img alt="Cough extractor on one participant: CLAP-labelled cough windows on the waveform, then the energy envelope with three single coughs shaded blue and four burst coughs shaded orange." src="figures/notebook/segmentation_example.png" width="100%">
-</p>
-
-<details>
-<summary><b>Segmentation quality checks, fold composition and the model input</b></summary>
-
-<p align="center"><img alt="Clips per participant per device, clip length under 1 s, alignment scores, and the split between single and burst coughs." src="figures/notebook/segmentation_qc.png" width="100%"></p>
-<p align="center"><img alt="Who is in each test fold for repeat 1: every fold holds a similar mix of sites and TB status." src="figures/notebook/folds_composition.png" width="620"></p>
-<p align="center"><img alt="Log-mel spectrogram of one clean test clip next to an augmented training copy of the same clip." src="figures/notebook/mel_clean_vs_augmented.png" width="720"></p>
-
-</details>
-
-### 6.3 Model C1: fine-tuned VGGish
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="figures/architecture-dark.svg">
-  <img alt="Pipeline and architecture. Session recordings from four devices are relabelled and audited, cut into cough clips under one second, turned into 64 by 97 log-mel spectrograms, balanced and augmented for training only, and resized to 96 by 64. VGGish applies six 3 by 3 convolutions (64, 128, 256, 256, 512, 512 channels) with four max-pool layers, flattens to 12,288 values, and passes them through fully connected layers of 4,096, 4,096 and 128 units. A head of 16 units then 1 unit outputs the TB logit." src="figures/architecture-light.svg" width="100%">
-</picture>
-
-**VGGish** [6] is a VGG-style CNN trained by Google on AudioSet to produce a 128-d audio
-embedding. We load the pretrained weights and **fine-tune the whole network**, with a small head
-that outputs one TB logit.
-
-| Layer | Output shape (C × T × F) | Parameters |
-|---|---|---:|
-| Input (log-mel, resized) | 1 × 96 × 64 | — |
-| Conv1 3×3, 64 → pool | 64 × 48 × 32 | 640 |
-| Conv2 3×3, 128 → pool | 128 × 24 × 16 | 73,856 |
-| Conv3 3×3, 256 | 256 × 24 × 16 | 295,168 |
-| Conv4 3×3, 256 → pool | 256 × 12 × 8 | 590,080 |
-| Conv5 3×3, 512 | 512 × 12 × 8 | 1,180,160 |
-| Conv6 3×3, 512 → pool | 512 × 6 × 4 | 2,359,808 |
-| Flatten | 12,288 | — |
-| FC1 + ReLU | 4,096 | 50,335,744 |
-| FC2 + ReLU | 4,096 | 16,781,312 |
-| FC3 + ReLU (embedding) | 128 | 524,416 |
-| Head: Linear + ReLU + Dropout 0.5 | 16 | 2,064 |
-| Head: Linear (TB logit) | 1 | 17 |
-| **Total** | | **72,143,265** |
+**Trainable parameters: 39,524** for the full multitask model and 36,034 for the cough branch alone
+(Step 2), both excluding the frozen HeAR encoder (report Table 11). The two auxiliary heads are
+discarded at deployment.
 
 | Training setting | Value |
 |---|---|
-| Loss | `BCEWithLogitsLoss` with `pos_weight = #neg / #pos` |
-| Optimiser | Adam; lr 1e-4 for VGGish, 1e-5 for the head |
-| Scheduler | `ReduceLROnPlateau` on validation AUROC, factor 0.5, patience 2 |
-| Batch size / epochs | 32 / up to 40, early stopping after 5 epochs without improvement |
-| Regularisation | Mixup (α = 0.1), dropout 0.5, balanced and augmented training pool |
-| Ensemble | 4 inner-fold models per outer fold → 40 models (2 repeats × 5 folds × 4) |
-| Scoring | Participant score = median over all their clips and the 4 inner models |
-| Hardware | Kaggle GPU (T4), about 5–8 min per outer fold |
+| Optimiser | AdamW, learning rate 1e-3, weight decay 1e-2 |
+| Batch | 64 people; dropout 0.3 (0.2 in the questionnaire branch) |
+| Epochs | Up to 80, early stopping with patience 10 on validation-country AUROC |
+| Seeds | 0, 1, 2; predictions averaged |
+| Loss | Weighted cross-entropy with auxiliary weight 0.3 (chosen on the validation country) |
+| Ties | Ties in validation AUROC go to the simpler configuration |
+| Questionnaire preprocessing | Median imputation and standardisation fitted on training people only |
+| External test | Retrained on all of CODA for the median best epoch of the leave-one-country-out runs (15 epochs); threshold for 90 % sensitivity from CODA out-of-fold predictions |
+| Compute | Kaggle, one NVIDIA T4 or P100 GPU |
 
-**Three defects fixed in the published training code:** (1) pretrained tensors were copied by
-*shape*, leaving four VGGish bias vectors random and giving four others another layer's bias;
-we load by name with a strict check. (2) The "best" epoch was never restored, because the saved
-`state_dict()` pointed at the live weights; we save a deep copy. (3) Test clips were augmented
-and duplicated; we test on clean clips only.
+<details>
+<summary><b>Training loop</b> (report Algorithm 1)</summary>
 
-### 6.4 Results: cough alone ties with the questionnaire
+```
+Require: training people S (four groups), validation country V; for every cough the clean and
+         four augmented HeAR vectors; questionnaires q; labels y; λ = 0.3; E = 80; patience P = 10
+1:  w_i ← n_c(i) / (2 n_c(i),y_i) for i in S, normalised to mean one
+2:  fit median imputation and standardisation on {q_i : i in S}; initialise θ with the seed
+3:  a* ← 0; wait ← 0
+4:  for epoch = 1 … E:
+5:      for each batch B ⊂ S of 64 people:
+6:          for every cough draw k ~ Uniform{0,…,4} and use that copy of its embedding
+7:          h_i ← attention pooling; g_i ← questionnaire branch
+8:          compute ŷᵃ, ŷᵠ, ŷᶠ
+9:          L ← Σ_i w_i [ℓ(ŷᶠ_i, y_i) + λ ℓ(ŷᵃ_i, y_i) + λ ℓ(ŷᵠ_i, y_i)] / Σ_i w_i
+10:         θ ← AdamW step (HeAR stays frozen)
+11:     a ← AUROC of ŷᶠ on V (clean vectors, dropout off)
+12:     if a > a*: θ* ← θ; a* ← a; wait ← 0  else: wait += 1; stop if wait ≥ P
+13: return θ*   (repeated for seeds 0, 1, 2; predictions averaged)
+```
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="figures/baseline-auroc-dark.svg">
-  <img alt="AUROC, mean and standard deviation over folds. Questionnaire on all 1,823 participants: ours 0.759, published 0.767. Questionnaire on the 325-participant cohort: 0.749. Cough VGGish on the cohort: ours 0.740, published 0.755." src="figures/baseline-auroc-light.svg" width="100%">
-</picture>
+</details>
 
-| Model | Participants (TB) | AUROC (ours) | Zhang et al. [4] | Spec. @ 90 % sens. |
-|---|---|---:|---:|---:|
-| B · questions, all participants | 1,823 (205) | 0.759 ± 0.029 | 0.767 ± 0.025 | — |
-| B · questions, audio cohort | 325 (57) | **0.749 ± 0.094** | — | 0.358 |
-| C1 · cough, fine-tuned VGGish | 325 (57) | **0.740 ± 0.086** | 0.755 ± 0.056 | 0.354 |
+## 5. Main pipeline, stage by stage
 
-| Repeat | AUROC cough | AUROC questions | Δ (cough − questions) | DeLong 95 % CI | p |
-|---|---:|---:|---:|---|---:|
-| 1 | 0.751 | 0.731 | +0.020 | [−0.069, 0.109] | 0.657 |
-| 2 | 0.713 | 0.717 | −0.004 | [−0.094, 0.086] | 0.929 |
-
-Both baselines land within one standard deviation of the published values, and the two models
-are statistically indistinguishable on the same people. At 90 % sensitivity both clear only
-**35–36 %** of non-TB patients, far short of the WHO's 70 %. Our two full runs differed mainly in
-fold assignment, yet the cough model moved from 0.761 to 0.740: with 57 TB cases, differences
-below about 0.05 AUROC cannot be detected.
-
-<p align="center">
-  <img alt="ROC curves of the two Zambia baselines on pooled test predictions of repeat 1: questionnaire 0.731, cough 0.751; the curves nearly overlap." src="figures/baseline_roc.png" width="480">
-</p>
-<p align="center">
-  <img alt="Per-participant scores on pairs of phones for the same coughs scatter widely around the diagonal; mean absolute differences 0.088, 0.105 and 0.075." src="figures/notebook/phone_agreement.png" width="100%">
-</p>
-
-The same participants receive different scores on each phone, by **0.075–0.105 on average**,
-even though every model was trained on all three phones.
-
-### 6.5 What the cough features encode (notebook 02)
-
-A linear classifier, always tested on unseen participants, tries to recover the phone or the
-TB status from two kinds of features:
+### 5.1 Why a multitask model? Phase I in one figure
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="figures/probe-dark.svg">
-  <img alt="Linear-probe AUROC on unseen Zambia participants. Spectrogram summary: phone 0.994, TB 0.665. Pretrained VGGish: phone 0.912, TB 0.651." src="figures/probe-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="figures/country-shortcut-dark.svg">
+  <img alt="Cough-only AUROC on CODA for five representations with countries mixed, inside a training country and inside a held-out country. VGGish falls from 0.684 to 0.509, MFCC from 0.676 to 0.535, published features from 0.696 to 0.548, OPERA-CT from 0.709 to 0.588, HeAR from 0.725 to 0.623. The questionnaire inside a country scores 0.690." src="figures/country-shortcut-light.svg" width="100%">
 </picture>
 
-| Features | Phone accuracy (chance 0.33) | Phone AUROC | TB AUROC per clip | TB AUROC per person |
-|---|---:|---:|---:|---:|
-| Spectrogram summary | 0.955 | **0.994** | 0.642 | 0.665 |
-| VGGish embedding (pretrained) | 0.772 | **0.912** | 0.601 | 0.651 |
+General audio features score about 0.68 when countries are mixed but 0.51–0.55 inside a country
+(VGGish gap +0.154, 95 % CI +0.118 to +0.189). A model told only the country scores 0.695, as much
+as any cough model. **HeAR is the exception:** 0.623 inside held-out countries against 0.509 for
+VGGish (+0.114, +0.064 to +0.168), above chance in all six held-out groups, yet it still adds nothing
+to the questionnaire inside countries (+0.007) and reveals the country even more readily (probe
+0.975). Only the questionnaire tracks bacterial load (§7). Hence the two goals of Phase II: find out
+whether the country can be removed, and build a fusion that is **not hurt** by it.
+
+### 5.2 Stage 1 · Where do TB and country information live? ([08](notebooks/phase2_multitask/08_stage1_spectral_analysis.ipynb))
+
+Each clip's spectrogram at 44.1 kHz (46 ms windows, 11.6 ms hop) is split into six bands
+(0–0.5, 0.5–1.2, 1.2–1.8, 1.8–3.3, 3.3–8 and 8–22 kHz), each into eight log-spaced sub-bands, and
+into time segments (initial 80 ms burst, rest of the cough, background). A band counts as carrying
+TB only if it beats a loudness reference (peak level, cough-to-background ratio, duration).
+
+| Finding | Number |
+|---|---|
+| TB inside held-out countries, every single band | 0.48 to 0.53; all bands together 0.548 (0.502 to 0.597) |
+| Removing any one band | changes TB AUROC by less than 0.01 |
+| Loudness reference | 0.494, so band scores are not inflated by loudness |
+| TB by segment | burst 0.559, rest of cough 0.557, background 0.500 |
+| Country probe (non-linear), per band | 0.82 to 0.98; highest below 0.5 kHz (0.975) and above 8 kHz (0.977) |
+| Content above 8 kHz | adds nothing for TB (−0.001); the Philippines' recordings stop near 8.2 kHz, others at 11.5–19.9 kHz |
+| Only consistent TB marker | slightly more power below 500 Hz in TB coughs, in all seven countries (+0.1 to +2.4 dB) |
+| PCEN front end | lowers the country probe 0.957 → 0.845 without TB loss (+0.007) |
+
+<p align="center">
+  <img alt="Option 1A: TB inside held-out countries (left) and country probe (right) for every frequency band; TB intervals straddle 0.5 while country probes are 0.77 to 0.99." src="figures/phase2/stage1_bands_tb_vs_country.png" width="100%">
+</p>
+
+<details>
+<summary><b>More Stage 1 figures</b> (band × segment, TB spectrum per country, bandwidth, front ends, the TB-against-country map)</summary>
+
+<p align="center"><img alt="TB and country information for every band within every time segment." src="figures/phase2/stage1_band_by_segment.png" width="100%"></p>
+<p align="center"><img alt="Average TB minus non-TB spectrum per country: only the band below 500 Hz has the same sign everywhere." src="figures/phase2/stage1_tb_spectrum_by_country.png" width="100%"></p>
+<p align="center"><img alt="Effective bandwidth per country: the Philippines stops near 8 kHz; content above 8 kHz identifies country without TB." src="figures/phase2/stage1_bandwidth_above_8khz.png" width="100%"></p>
+<p align="center"><img alt="Four front ends at 16 kHz: PCEN lowers the country probe the most without TB loss." src="figures/phase2/stage1_front_ends.png" width="100%"></p>
+<p align="center"><img alt="Every Stage 1 feature set placed by TB AUROC against country probe: nothing reaches high TB with low country." src="figures/phase2/stage1_tb_vs_country_map.png" width="720"></p>
+
+</details>
+
+**Gate 1:** keep the full band (no band carries TB on its own); 16 kHz encoders lose nothing for
+TB; target the frequency edges and bandwidth in Stage 2, and avoid flattening the band below 500 Hz.
+
+### 5.3 Stage 2 · Can augmentation remove the country? ([09](notebooks/phase2_multitask/09_stage2_augmentation_and_hear_bank.ipynb))
+
+Eight options simulate what differs between countries: device responses (2A, and 2A-Z with phone
+responses measured in Zambia), Freq-MixStyle (2B), reverberation (2C), background swaps (2D), speed
+(2E), phone codecs (2F), time masking (2G) and bandwidth limits (2H). Each is judged against the
+clean baseline by three paired measures:
+
+$$\text{coverage} = \mathrm{CP}\big(f(x)\big) - \mathrm{CP}\big(f(Tx)\big), \quad
+\text{preservation} = \overline{\mathrm{AUROC}}\big(f(Tx)\big) - \overline{\mathrm{AUROC}}(\text{clean}), \quad
+\text{practical} = \overline{\mathrm{AUROC}}\big(\text{train on } f(x)\cup f(Tx)\big) - \overline{\mathrm{AUROC}}(\text{clean})$$
+
+- Every option passed the candidate rule, but **each alone hid little** of the country; the
+  strongest were Freq-MixStyle and phone codecs.
+- **The combination** of all nine lowered the country probe by 0.275 with TB preservation −0.037
+  (all 9,772 clips; the report's per-option Table 10 comes from a six-clips-per-person run).
+- **In HeAR's embedding space** the combination lowered the country probe from 0.967 to 0.864, while
+  TB moved by −0.033 (−0.075 to +0.006).
+- Phone responses measured in Zambia were two to three times stronger than the synthetic curves, yet
+  hid almost none of CODA's countries.
+
+**Gate 2:** the combination passes and becomes the **embedding bank** for Stage 3: the clean clip
+and four augmented copies of all 9,772 CODA clips, each encoded once by frozen HeAR. *Note: the
+strength sweeps (report Figure 14) are switched off (`RUN_SWEEPS = False`) in the saved run.*
+
+<p align="center">
+  <img alt="One TB cough through every augmentation, as spectrograms: clean, device response, reverberation, background noise, speed, phone codecs, time masking, bandwidth and an 8 kHz low-pass." src="figures/phase2/stage2_augmentations_one_cough.png" width="100%">
+</p>
+
+<details>
+<summary><b>More Stage 2 figures</b> (the low-frequency marker, Zambia phone responses, the Stage 2 map)</summary>
+
+<p align="center"><img alt="TB minus non-TB power below 500 Hz after each augmentation: background noise removes the marker." src="figures/phase2/stage2_low_frequency_marker.png" width="720"></p>
+<p align="center"><img alt="Phone-to-phone responses measured from Zambia's simultaneous recordings, and their strength against the synthetic equaliser curves." src="figures/phase2/stage2_zambia_phone_responses.png" width="100%"></p>
+<p align="center"><img alt="Stage 2 map: country drop against TB change for every option; only the combination hides much of the country." src="figures/phase2/stage2_map.png" width="620"></p>
+
+</details>
+
+### 5.4 Stage 3 · The cough branch and the multitask model ([11](notebooks/phase2_multitask/11_stage3_multitask_model.ipynb))
+
+**Step 2: a learned cough branch** (attention over a person's frozen HeAR embeddings). Each
+configuration is chosen on the validation country, and only the chosen one is scored on held-out
+countries, once.
+
+| Configuration | Validation | Held out (attention) | Held out (mean pooling) |
+|---|---:|---:|---:|
+| Clean | 0.594 | 0.597 | — |
+| Augmented copies | 0.593 | 0.575 | — |
+| Rebalanced | 0.631 | 0.614 | 0.615 |
+| **Augmented + rebalanced (chosen)** | **0.636** | **0.606** | 0.611 |
+| Frozen HeAR + logistic regression (comparator) | 0.608 | 0.593 | — |
+
+The chosen branch scored 0.606 against frozen HeAR's 0.593 (+0.014, −0.033 to +0.062), and its
+person-level representation carried less country information (probe 0.949 against 0.991).
+**Rebalancing** was the lever that helped; augmentation alone lowered held-out AUROC.
+
+<p align="center">
+  <img alt="Step 2: validation AUROC per cough-branch configuration, held-out AUROC of the chosen branch against frozen HeAR, and the person-level country probe." src="figures/phase2/stage3_step2_cough_branch.png" width="100%">
+</p>
+
+**Step 3: the multitask model**, with the extended questionnaire (the primary comparison inside CODA):
+
+| Configuration | Validation | Held out | Minus questionnaire (95 % CI) | Sens. change | Spec. change |
+|---|---:|---:|---|---:|---:|
+| **Weighted, λ = 0.3 (chosen)** | **0.790** | **0.755** | **+0.000 (−0.019, +0.018)** | +0.027 | −0.010 |
+| Focal, λ = 0.3 | 0.789 | 0.755 | +0.000 (−0.018, +0.019) | +0.017 | −0.008 |
+| Asymmetric, λ = 0.3 | 0.790 | 0.754 | −0.001 (−0.020, +0.016) | +0.027 | +0.004 |
+| Weighted, λ = 0 (no auxiliary losses) | 0.789 | 0.757 | +0.002 (−0.015, +0.018) | +0.017 | +0.006 |
+
+*Rows other than the chosen one are exploratory. Questionnaire alone: validation 0.771, held out 0.755.*
+
+Inside CODA the fused score followed the questionnaire head almost perfectly (rank correlation
+**0.967**, against 0.444 with the cough head): the model **protects itself from a weak cough**. With
+the nine shared items it ranked people as well as the questionnaire (+0.005) at a different
+operating point (sensitivity +0.048, specificity −0.107). **Gate 3 failed** for every step and both
+questionnaires: inside CODA, no configuration adds to the questionnaire.
+
+<p align="center">
+  <img alt="Step 3: validation AUROC of the four multitask configurations against the questionnaire, held-out AUROC of the chosen configuration against the questionnaire, and per-country sensitivity and specificity." src="figures/phase2/stage3_step3_multitask_vs_questionnaire.png" width="100%">
+</p>
+
+### 5.5 Gate 4 · The confirmatory external test ([12](notebooks/phase2_multitask/12_gate4_external_test.ipynb))
+
+Every model is retrained on all of CODA and tested **once** on Zambia (primary) and Kenya.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/gate4-dark.svg">
+  <img alt="Gate 4. (a) AUROC of the questionnaire, frozen HeAR, the rebalanced cough branch and the multitask model on Zambia (all phones and each phone) and Kenya; the multitask model is highest everywhere. (b) Multitask minus questionnaire with 95 % intervals: +0.053 on Zambia, +0.049, +0.047 and +0.063 on Phones A, B and C, all above zero, and +0.013 on Kenya, crossing zero." src="figures/gate4-light.svg" width="100%">
+</picture>
+
+| Hypothesis (fingerprinted before the data were read) | Zambia, all phones | Kenya | Verdict |
+|---|---|---|---|
+| **H1** multitask beats questionnaire (AUROC) | **+0.053 (+0.020, +0.086)** | +0.013 (−0.037, +0.068) | **Supported (Zambia)** |
+| H1 same, at thresholds transferred from CODA | spec. +0.007 (−0.026, +0.041); sens. +0.035 | descriptive | Not supported |
+| H1b Step 1 OR rule beats questionnaire | spec. −0.172 (−0.228, −0.116) | descriptive | Not supported |
+| H2 rebalanced branch beats frozen HeAR | +0.026 (−0.027, +0.085) | −0.014 (−0.109, +0.083) | Not supported |
+| H3 augmentation adds nothing on top of rebalancing | −0.004 (−0.018, +0.008) | +0.001 | Supported (no gain) |
+
+| AUROC | Questionnaire | Frozen HeAR | Rebalanced branch | Aug. + rebalanced | **Multitask** |
+|---|---:|---:|---:|---:|---:|
+| Zambia, all phones | 0.696 | 0.715 | 0.741 | 0.737 | **0.749** |
+| Zambia, Phone A | 0.693 | 0.712 | 0.731 | 0.730 | **0.742** |
+| Zambia, Phone B | 0.703 | 0.694 | 0.728 | 0.730 | **0.750** |
+| Zambia, Phone C | 0.696 | 0.691 | 0.746 | 0.752 | **0.759** |
+| Kenya, Pixel (case-control) | 0.668 | 0.599 | 0.585 | 0.586 | **0.681** |
+
+The H1 gain (p ≈ 0.002) survives correction for four hypotheses and holds on each of the three
+phones (+0.047 to +0.063). Strikingly, **the cough alone transferred well to Zambia**: frozen HeAR
+scored 0.715, above the questionnaire, whereas general audio features had scored only 0.49–0.58
+there in Phase I.
+
+## 6. Ablations and alternatives
+
+### 6.1 What mattered
+
+| Choice | Evidence | Effect |
+|---|---|---|
+| **Health encoder** | HeAR vs VGGish inside held-out countries: +0.114 (+0.064, +0.168); cough alone 0.715 vs 0.49–0.58 on Zambia | **Large** |
+| **Joint (multitask) training** | vs stacking the same sources, Zambia: +0.028 (+0.004, +0.053) | **Moderate** |
+| **Questionnaire anchor** | Never significantly below the best single source in six settings (C2) | **Robustness** |
+| Rebalanced training | Cough branch, CODA held-out: +0.017 (−0.014, +0.047); multitask, Zambia: −0.013 (−0.037, +0.010) | None externally |
+| Acoustic augmentation | Country probe −0.10 in HeAR; cough branch −0.022 (−0.041, −0.003); multitask, Zambia: +0.002 | Hides country, costs TB |
+| Attention pooling | vs mean pooling: −0.001 and −0.005 (both intervals include zero) | None |
+| Loss (weighted, focal, asymmetric) | Held-out 0.754 to 0.757 vs questionnaire 0.755 | None |
+| Auxiliary losses | Without them: held-out 0.757 vs 0.755 | None |
+| LoRA adaptation of HeAR | vs a frozen head: −0.005 (−0.037, +0.024) | None |
+
+Validation AUROC varied with a standard deviation of 0.010–0.024 across folds and seeds, so
+differences below about 0.03 should be read as noise.
+
+### 6.2 Simpler fusion: rules on fixed scores ([10](notebooks/ablations/10_stage3_step1_fusion_rules.ipynb))
+
+A questionnaire score and a frozen-HeAR cough score combined by **stacking**, **gated stacking**
+(interaction terms for people with HIV or at most one classic symptom), a **clinical rule** (the
+questionnaire decides clear cases, the cough only an uncertain middle band), and **OR / AND** rules.
+Thresholds are searched on a quantile grid and the finalist is chosen by 5-fold cross-validation
+inside the validation country.
+
+| Questionnaire | Finalist | Sens. change | Spec. change | AUROC change |
+|---|---|---|---|---|
+| Extended | Gated stacking | −0.055 (−0.096, −0.024) | +0.072 (+0.051, +0.094) | +0.003 (−0.011, +0.015) |
+| Shared nine | OR rule | −0.076 (−0.127, −0.027) | +0.070 (+0.034, +0.105) | rule, not applicable |
+
+Every apparent specificity gain was paid for with sensitivity: these are **moves along the
+questionnaire's curve, not a better curve**. In Gate 4 the OR rule lost 17 points of specificity (H1b).
+
+<p align="center">
+  <img alt="How the clinical rule divides people in one held-out group: the questionnaire decides clear cases and the frozen-HeAR cough score decides an uncertain middle band." src="figures/ablations/step1_clinical_rule.png" width="560">
+</p>
+
+<details>
+<summary><b>All Step 1 methods on the validation countries, and the finalist on held-out countries</b></summary>
+
+<p align="center"><img alt="Cross-validated sensitivity and specificity of each fusion method on the validation countries, for both questionnaires; finalists in bold." src="figures/ablations/step1_methods_validation.png" width="100%"></p>
+<p align="center"><img alt="Gated stacking against the questionnaire alone in each held-out country: arrows move along the questionnaire's curve, trading sensitivity for specificity." src="figures/ablations/step1_gated_stacking_heldout.png" width="100%"></p>
+
+</details>
+
+### 6.3 Attention against mean pooling (inside [11](notebooks/phase2_multitask/11_stage3_multitask_model.ipynb))
+
+The same cough branch retrained with an equal-weight mean over a person's coughs, everything else
+identical. Attention minus mean pooling inside held-out countries: **−0.001 (−0.015, +0.014)**
+(rebalanced) and **−0.005 (−0.015, +0.006)** (augmented + rebalanced). The attention weights are
+near-uniform: the top cough usually received 1.2 to 1.8 times an equal share.
 
 <table>
   <tr>
-    <td width="50%"><img alt="t-SNE of pretrained VGGish embeddings coloured by phone: Phone C forms its own region." src="figures/embedding_by_phone.png" width="100%"></td>
-    <td width="50%"><img alt="The same t-SNE map coloured by TB status: TB-positive clips are scattered across the whole map." src="figures/embedding_by_tb.png" width="100%"></td>
+    <td width="50%"><img alt="Attention against mean pooling: held-out AUROC is the same, and the paired difference interval includes zero." src="figures/ablations/attention_vs_mean_pooling.png" width="100%"></td>
+    <td width="50%"><img alt="Attention concentration (mostly 1.2 to 1.8, where 1 is a plain average) and validation AUROC per epoch for the chosen cough branch." src="figures/phase2/stage3_attention_and_learning_curves.png" width="100%"></td>
   </tr>
-  <tr><td align="center"><b>(a)</b> Coloured by phone</td><td align="center"><b>(b)</b> Coloured by TB status</td></tr>
 </table>
 
-- **Same cough, different phone.** For spectrogram statistics, moving one cough to another phone
-  changes it as much as swapping in a different person (median cosine distance 0.645 vs 0.626).
-- **Site check.** Kanyama's TB rate is more than twice Chawama's, and the features partly reveal
-  the clinic (AUROC 0.73). Within Kanyama alone, where that shortcut gives no advantage, TB AUROC
-  stays at **0.65–0.69**: the TB signal is real, although weak.
-- **Unseen phone.** Removing a phone from training lowers TB AUROC on it, most for Phone C
-  (−0.053 with spectrogram summaries, −0.029 with VGGish).
+### 6.4 What drives the external gain? ([13](notebooks/ablations/13_gate4_followup_e1_e5.ipynb), [14](notebooks/ablations/14_gate4_followup_c1_c3.ipynb), exploratory)
 
-<details>
-<summary><b>Zambia embedding-analysis figures and tables</b></summary>
+> ⚠️ Notebooks 13 and 14 were saved **without outputs**. The numbers below are from the report's
+> Appendix G (Tables 16–23); re-running the notebooks reproduces them.
 
-<p align="center"><img alt="Violin plots of feature distances for four pair types, for spectrogram summaries and VGGish embeddings." src="figures/notebook/same_cough_distances.png" width="100%"></p>
+| Analysis | Question | Result |
+|---|---|---|
+| E1 | Without augmentation (so no Zambia-derived phone response) | Gain still +0.058 (+0.021, +0.097) |
+| E2 | Coughs per person | One cough already beats the questionnaire (0.728 vs 0.696) |
+| E3 | Subgroups | Largest with **at most one classic symptom**: +0.084 (+0.020, +0.150), where the cough alone (0.747) beats the questionnaire (0.673) |
+| E4 | Across eleven settings | Gain rises with the cough's AUROC (r = +0.37) and falls with the questionnaire's (r = −0.36) |
+| E5 | Local calibration on half of Zambia | Multitask clears 11.2 points more people without TB at matched 89–90 % sensitivity (0.400 vs 0.288; positive in 93 % of 500 splits) |
+| C1 | Without rebalancing | 0.762; rebalancing does not drive the gain (−0.013, −0.037 to +0.010) |
+| C2 | Against the best single source, chosen after the fact | Never significantly worse in six settings |
+| C3 | **Against stacking the same two sources** | **Multitask +0.028 (+0.004, +0.053)**; vs stacking with frozen HeAR +0.011 (−0.019, +0.042) |
 
-| Pair type (median cosine distance) | Spectrogram summary | VGGish |
-|---|---:|---:|
-| Same cough, different phone | 0.645 | 0.647 |
-| Same person and phone, different cough | 0.198 | 0.647 |
-| Different people, same phone | 0.626 | 0.945 |
-| Different people, different phones | 1.175 | 1.051 |
+## 7. Phase I: what do cough models learn?
 
-<p align="center"><img alt="Site check: AUROC for recovering the site, TB across both sites, and TB within each clinic, with a dotted line at the 0.60 a pure site shortcut would give." src="figures/notebook/site_check.png" width="720"></p>
+*Notebooks [01–06b](notebooks/phase1_diagnosis/). The midterm write-up is in [`docs/progress_report.pdf`](docs/progress_report.pdf).*
 
-| Features | Held-out phone | TB AUROC, seen | TB AUROC, unseen | Change | Score shift |
-|---|---|---:|---:|---:|---:|
-| Spectrogram summary | A | 0.697 | 0.671 | −0.026 | 0.064 |
-| Spectrogram summary | B | 0.693 | 0.696 | +0.003 | 0.044 |
-| Spectrogram summary | C | 0.673 | 0.620 | −0.053 | 0.126 |
-| VGGish | A | 0.667 | 0.642 | −0.025 | 0.043 |
-| VGGish | B | 0.655 | 0.651 | −0.004 | 0.037 |
-| VGGish | C | 0.604 | 0.575 | −0.029 | 0.099 |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/gain-forest-dark.svg">
+  <img alt="Forest plot of the gain from adding the cough (linear probes on general audio features) to the questionnaire: Zambia +0.019, Kenya −0.006, CODA random split +0.014, Zambia to Kenya −0.016, Kenya to Zambia −0.003, CODA leave-one-country-out pooled +0.008, CODA held-out Madagascar −0.076." src="figures/gain-forest-light.svg" width="100%">
+</picture>
 
-</details>
-
----
-
-## 7. Part II · Kenya TBscreen: a second country
-
-TBscreen [5] recorded coughs in a single clinic room in Nairobi with three devices at once: a
-**Pixel phone**, a **boundary (codec) microphone** and a **Yeti studio microphone**. It is a
-**case-control** study (TB against other respiratory illness), so its TB rate (69 %) and absolute
-AUROCs are not comparable with a triage population; the gain Δ and the transfer results are.
-
-### 7.1 Data and preparation
-
-- **148 labelled participants** (102 TB, 46 non-TB). All nine questions pass the missingness
-  check (gaps between TB groups ≤ 8 points).
-- **34,153 cough spectrograms** (32,943 natural "passive" coughs, 1,210 forced coughs). TBscreen
-  ships precomputed VGGish input spectrograms, so we download those (~0.5 GB) instead of 795 GB of
-  audio. We **verified them against the raw audio** with our own port of Google's VGGish front end:
-  median correlation **0.9999** over 37 coughs.
-- Of the passive coughs, 3,235 exist on all three devices and 5,641 on two, which enables a
-  same-cough, different-device comparison as in Zambia.
+| Experiment | Finding |
+|---|---|
+| **Baseline reproduction** (01, 03, 04) | Zambia: cough 0.740 and questionnaire 0.749 against published 0.755 and 0.767 [4]; Kenya fine-tuned VGGish 0.658 per cough against 0.661 [5]; CODA features 0.70 [7] |
+| **Leave-one-country-out** (04) | With general audio features the cough added only +0.008 pooled AUROC (p = 0.12); in Madagascar −0.076 |
+| **Country shortcut test** (report Table 5) | Pooled minus within-country cough AUROC: VGGish +0.154, MFCC +0.136, spectrogram +0.129; a country-only model scores 0.695 pooled |
+| **Country probe** (02, 03, 04, 06) | Phone in Zambia 0.99; country within CODA 0.90 (VGGish) to 0.94 (MFCC); nine countries 0.98, HeAR 0.997 |
+| **Bacterial load** (04c) | Questionnaire rises from 0.653 (low load) to 0.758 (high load), trend p = 0.043; no cough representation does (all trend p > 0.5) |
+| **Encoders** (05; OPERA and LoRA not yet in repo) | HeAR 0.623 inside held-out countries, OPERA-CT 0.588, VGGish 0.509; HeAR gain over the questionnaire +0.007 (−0.009, +0.025) |
+| **First external test** (06) | CODA-trained general audio features score 0.49–0.58 on Zambia; HeAR 0.719, with a gain of +0.031 (+0.010, +0.053) |
 
 <p align="center">
-  <img alt="Questionnaire answers by TB status in Kenya beside Zambia. In Kenya, HIV and previous TB are far more common among people without TB." src="figures/kenya/questionnaire_kenya_vs_zambia.png" width="100%">
-</p>
-
-In Kenya, HIV and previous TB are **far more common among people without TB**, the reverse of
-what a triage rule assumes; the controls have other respiratory illnesses.
-
-<details>
-<summary><b>More Kenya EDA</b> (coughs per participant, Xpert grades, device pairing)</summary>
-
-<p align="center"><img alt="Cough files per participant by device and cough type, and Xpert result grade among TB patients." src="figures/kenya/coughs_per_participant_xpert.png" width="100%"></p>
-<p align="center"><img alt="Which devices hold each passive cough: most coughs exist on one device, thousands on two or three." src="figures/kenya/device_pairing.png" width="620"></p>
-
-</details>
-
-### 7.2 Baselines and reproduction
-
-All 148 participants, five stratified folds (the published TBscreen T1 fold files were not
-attached in this run, so the notebook generated its own participant-level folds):
-
-| Features | B · questions | Cough only | A · questions + cough | Δ = A − B (95 % CI) | p |
-|---|---:|---:|---:|---|---:|
-| Spectrogram summary | 0.714 | 0.638 | 0.686 | −0.029 (−0.05 to −0.01) | 0.01 |
-| VGGish (pretrained) | 0.714 | **0.711** | 0.709 | −0.006 (−0.04 to +0.03) | 0.76 |
-
-| Fine-tuned VGGish | Per cough | Per participant |
-|---|---:|---:|
-| TBscreen, published [5] | 0.661 ± 0.063 | 0.744 ± 0.138 |
-| **Ours** (5 folds) | **0.658 ± 0.107** | **0.702 ± 0.152** |
-
-Our fine-tuned VGGish lands on the published per-cough result. In Kenya the pretrained VGGish
-cough model matches the questionnaire (0.711 vs 0.714), yet **combining them adds nothing**, and
-with spectrogram summaries the combination is significantly *worse* than the questions alone.
-
-<p align="center">
-  <img alt="Kenya ROC curves per participant for questionnaire, audio and combined models, and per-cough audio AUROC by device." src="figures/kenya/baseline_roc_by_device.png" width="100%">
-</p>
-
-### 7.3 Device analysis: Kenya is the exception
-
-| Features | Device accuracy (chance 0.33) | Device AUROC | TB AUROC per cough | TB AUROC per person |
-|---|---:|---:|---:|---:|
-| Spectrogram summary | 0.542 | 0.728 | 0.591 | 0.630 |
-| VGGish (pretrained) | 0.480 | **0.666** | 0.613 | **0.712** |
-
-Recorded in one controlled room, Kenya is the one setting where the device is *harder* to
-recover than TB. The same cough on two devices stays close (median cosine distance 0.073 for
-spectrogram summaries vs 1.0 for two different people), the opposite of Zambia's phones.
-
-<p align="center">
-  <img alt="t-SNE of Kenya coughs coloured by device, with devices well mixed, and by TB status." src="figures/kenya/tsne_device_tb.png" width="100%">
+  <img alt="Experiment 2: within-country AUROC of each bacterial-load level against people without TB. The questionnaire rises with load; the cough representations stay flat." src="figures/phase1/bacterial_load.png" width="100%">
 </p>
 
 <details>
-<summary><b>Same-cough distances, unseen device, natural vs forced coughs</b></summary>
-
-<p align="center"><img alt="Violin plots of feature distances in Kenya: same cough on two devices is much closer than any other pair type." src="figures/kenya/same_cough_distances.png" width="100%"></p>
-
-| Features | Held-out device | TB AUROC, seen | TB AUROC, unseen | Change | Score shift |
-|---|---|---:|---:|---:|---:|
-| Spectrogram summary | codec | 0.598 | 0.618 | +0.020 | 0.054 |
-| Spectrogram summary | pixel | 0.620 | 0.545 | −0.075 | 0.059 |
-| Spectrogram summary | yeti | 0.688 | 0.636 | −0.052 | 0.038 |
-| VGGish | codec | 0.626 | 0.624 | −0.002 | 0.032 |
-| VGGish | pixel | 0.707 | 0.637 | −0.070 | 0.050 |
-| VGGish | yeti | 0.727 | 0.725 | −0.002 | 0.035 |
-
-<p align="center"><img alt="Unseen-device test in Kenya: removing the Pixel phone from training lowers TB AUROC on it the most." src="figures/kenya/unseen_device.png" width="620"></p>
-
-**Natural vs forced coughs.** Only 48 participants gave both types, and only 7 of them are
-non-TB; every cell of the transfer matrix is below 0.5, so this comparison is **inconclusive**
-and has been dropped from the plan.
-
-<p align="center"><img alt="Cough-type transfer matrix on 48 participants: all four AUROCs below 0.5." src="figures/kenya/cough_type_transfer.png" width="480"></p>
-
-</details>
-
-### 7.4 Zambia ↔ Kenya: does a model travel between countries?
-
-The Zambia clips are passed through the **identical** front end (centred in one second of zeros,
-as TBscreen padded its clips) and the pretrained VGGish linear probe, so these Zambia numbers
-differ from the fine-tuned model in Part I.
-
-| Setting | Test people (TB) | B · questions | Cough only | A · both | Δ = A − B (95 % CI) |
-|---|---|---:|---:|---:|---|
-| Zambia, within (5-fold) | 325 (57) | 0.736 | 0.675 | 0.755 | +0.019 (−0.01 to +0.04) |
-| Kenya, within (5-fold) | 148 (102) | 0.714 | 0.711 | 0.709 | −0.006 (−0.04 to +0.03) |
-| Trained in Zambia → tested in Kenya | 148 (102) | 0.660 | **0.551** | 0.644 | −0.016 (−0.05 to +0.01) |
-| Trained in Kenya → tested in Zambia | 325 (57) | 0.683 | **0.585** | 0.679 | −0.003 (−0.02 to +0.02) |
-
-Moving between the countries, the questions lose about 0.05 while the cough loses **0.09 to
-0.16** and falls close to chance. A linear probe tells a Zambian cough from a Kenyan one at
-**AUROC 0.986**. The two datasets differ in country, devices, protocol, clip preparation *and*
-study design, so this shows that transfer fails, not which difference causes it; CODA isolates
-the country.
-
-<p align="center">
-  <img alt="Within versus across countries: questionnaire, audio and combined AUROC for Zambia within, Kenya within, Zambia to Kenya and Kenya to Zambia; audio drops close to 0.5 across countries." src="figures/kenya/zambia_kenya_transfer.png" width="100%">
-</p>
-<p align="center">
-  <img alt="t-SNE of Zambia and Kenya coughs through the same front end: coloured by country, Zambia's coughs gather in their own region of a map dominated by Kenya's more numerous coughs; coloured by TB status, the positive cases are spread throughout." src="figures/kenya/tsne_zambia_vs_kenya.png" width="100%">
-</p>
-
----
-
-## 8. Part III · CODA: leave-one-country-out
-
-CODA is the heart of the study. Every country used **the same app and the same 0.5 s clip
-format**, so differences between countries cannot be blamed on how the data were prepared.
-
-### 8.1 Participants and held-out groups
-
-1,105 participants (297 TB) in the clinical tables; **1,082 with coughs (291 TB)** and
-**9,772 solicited coughs**, all recorded at 44.1 kHz and resampled to 16 kHz. CODA's own
-`tb_status` agrees with the microbiological reference standard for 100 % of participants.
-
-| Country | Participants | TB | TB rate | Coughs | Median coughs / person |
-|---|---:|---:|---:|---:|---:|
-| Uganda (UG) | 242 | 81 | 33.5 % | 2,166 | 7 |
-| Philippines (PH) | 198 | 19 | 9.6 % | 1,356 | 6 |
-| Vietnam (VN) | 163 | 66 | 40.5 % | 1,791 | 10 |
-| Madagascar (MG) | 159 | 76 | 47.8 % | 1,293 | 6 |
-| South Africa (SA) | 137 | 28 | 20.4 % | 1,119 | 7 |
-| India (IN) | 119 | 13 | 10.9 % | 1,043 | 7 |
-| Tanzania (TZ) | 87 | 14 | 16.1 % | 1,004 | 10 |
-
-A held-out group needs at least 15 TB cases for a stable AUROC, so **India and Tanzania are
-merged**, giving six held-out groups (IN + TZ, MG, PH, SA, UG, VN).
-
-<p align="center">
-  <img alt="CODA participants and TB cases per country, solicited coughs per participant, and cough-detector confidence (all above 0.85)." src="figures/coda/participants_by_country.png" width="100%">
-</p>
-<p align="center">
-  <img alt="CODA questionnaire answers by TB status: fever, weight loss, night sweats, long cough and male sex are more common with TB." src="figures/coda/questionnaire_by_tb.png" width="560">
-</p>
-
-### 8.2 Random split: the in-distribution reference
-
-Five participant folds that mix all countries, which is how most published cough results are
-measured.
-
-| Representation | B · questions | Cough only | A · both | Δ = A − B |
-|---|---:|---:|---:|---|
-| MFCC summary | 0.731 | 0.676 | 0.744 | +0.013 |
-| Spectrogram summary | 0.731 | 0.678 | 0.745 | +0.014 |
-| VGGish (pretrained) | 0.731 | **0.684** | 0.745 | **+0.014 (+0.00 to +0.02), p = 0.01** |
-| Extended questions (+ VGGish) | **0.810** | — | 0.812 | +0.002 |
-
-The cough alone (0.684) sits just below the challenge teams' 0.69–0.74 with a much simpler
-model. The nine shared questions reach 0.731, and CODA's four extra variables lift the questions
-alone to **0.810**, already inside the challenge's range for cough *plus* clinical data.
-
-### 8.3 Leave-one-country-out: the main experiment
-
-For each held-out group, all three models are trained on the **other** countries only. Nothing
-about the held-out country (scaling, imputation, threshold) is used in training.
-
-| Held-out | People | TB | B | Cough | A | Δ = A − B (95 % CI) | A: sens / spec, frozen threshold |
-|---|---:|---:|---:|---:|---:|---|---|
-| IN + TZ | 205 | 27 | 0.691 | 0.528 | 0.686 | −0.005 (−0.04 to +0.03) | 0.93 / 0.22 |
-| MG | 157 | 75 | 0.762 | **0.434** | 0.685 | **−0.076 (−0.12 to −0.04)** | 1.00 / **0.00** |
-| PH | 191 | 19 | 0.642 | 0.458 | 0.642 | +0.000 (−0.04 to +0.04) | 0.58 / 0.66 |
-| SA | 135 | 28 | 0.591 | 0.543 | 0.596 | +0.005 (−0.03 to +0.04) | 0.57 / 0.43 |
-| UG | 233 | 78 | 0.677 | 0.505 | 0.674 | −0.003 (−0.03 to +0.02) | 0.97 / 0.07 |
-| VN | 161 | 64 | 0.780 | 0.569 | 0.776 | −0.004 (−0.02 to +0.01) | 0.78 / 0.58 |
-| **All (pooled)** | 1,082 | 291 | 0.707 | 0.638 | 0.714 | **+0.008 (−0.00 to +0.02), p = 0.12** | 0.87 / 0.34 |
-| **Mean over groups** | | | 0.690 | **0.506** | 0.676 | | |
-| **Worst group** | | | 0.591 | 0.434 | 0.596 | | |
-
-*Pretrained VGGish. The MFCC and spectrogram summaries behave the same way: pooled Δ +0.002 and
-−0.000, mean within-country cough AUROC 0.546 and 0.535.*
-
-<p align="center">
-  <img alt="Left: AUROC in each held-out country for questions only, cough only and both; the cough falls below 0.5 in Madagascar and the Philippines. Right: gain from adding the cough per country with 95 % CIs, only Madagascar's interval excludes zero, and it is negative." src="figures/coda/loco_auroc_and_gain.png" width="100%">
-</p>
-
-- **The answer to our question, for these representations, is no.** In five of six held-out
-  groups the gain lies within ±0.005; in Madagascar adding the cough makes things worse.
-- **Inside a new country the cough alone is near chance** (mean 0.506), and below 0.5 in
-  Madagascar and the Philippines. The questions lose far less.
-- **Extended questions** under leave-one-country-out: B 0.794, A 0.793, Δ −0.001 (p = 0.76).
-- **Thresholds do not travel.** A threshold set on the other countries for 90 % sensitivity
-  catches every TB case but clears **no one** in Madagascar, and catches only 57 % of TB cases in
-  South Africa. Pooled, the combined model clears only 34 % of non-TB patients (WHO target: 70 %).
-
-### 8.4 How optimistic is the random split?
-
-| Representation | Model | Random split | New country (pooled) | Drop |
-|---|---|---:|---:|---:|
-| MFCC summary | Questions | 0.731 | 0.707 | 0.025 |
-| MFCC summary | Cough | 0.676 | 0.598 | **0.078** |
-| Spectrogram summary | Cough | 0.678 | 0.603 | 0.076 |
-| VGGish (pretrained) | Questions | 0.731 | 0.707 | 0.025 |
-| VGGish (pretrained) | Cough | 0.684 | 0.638 | 0.045 |
-| VGGish (pretrained) | Questions + cough | 0.745 | 0.714 | 0.031 |
-
-Against the **within-country** average (0.506–0.546), the cough loses **0.13 to 0.18** from its
-random-split score, while the questions lose 0.04 (0.731 → 0.690).
-
-<p align="center">
-  <img alt="Random split versus a new country for the VGGish models: the cough drops most." src="figures/coda/random_vs_new_country.png" width="620">
-</p>
-
-### 8.5 A cough reveals its country
-
-| Representation | Country accuracy (chance 0.14) | Country AUROC | TB AUROC per person |
-|---|---:|---:|---:|
-| MFCC summary | 0.732 | **0.943** | 0.666 |
-| Spectrogram summary | 0.717 | **0.938** | 0.669 |
-| VGGish (pretrained) | 0.613 | **0.900** | 0.675 |
-
-Although every country used the same app and identical clips, a linear probe names the country
-from a single cough far better than it detects TB, so the signature comes from people, rooms or
-phones, not from data preparation. **The more a representation reveals the country, the more it
-loses in a new country** (MFCC: country 0.94, drop 0.078; VGGish: 0.90, drop 0.045).
-
-<p align="center">
-  <img alt="t-SNE of CODA coughs: coloured by country they form regional clusters, coloured by TB status the positive cases are scattered." src="figures/coda/tsne_country_tb.png" width="100%">
-</p>
-
-**A country shortcut is possible.** TB rates range from 10 % in the Philippines to 48 % in
-Madagascar. In the team's follow-up analysis, a score that knows only each country's TB rate
-reaches AUROC **0.700**, higher than the random-split cough model (0.684), and the pooled
-leave-one-country-out cough AUROC (0.638) sits well above the per-country average (0.506): the
-cough scores differ *between* countries more than they rank people *within* one. This is a
-**hypothesis, not yet a result**; Experiment 1 tests it directly.
-
----
-
-## 9. Synthesis across the three datasets
+<summary><b>Phase I details: Zambia, Kenya and CODA figures</b></summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="figures/context-vs-tb-dark.svg">
-  <img alt="Linear-probe AUROC from pretrained VGGish features on unseen participants. Zambia: phone 0.912, TB 0.651. Kenya: device 0.666, TB 0.712. CODA: country 0.900, TB 0.675. Zambia versus Kenya: country 0.986." src="figures/context-vs-tb-light.svg" width="100%">
+  <img alt="Linear-probe AUROC from pretrained VGGish features: Zambia phone 0.912 vs TB 0.651; Kenya device 0.666 vs TB 0.712; CODA country 0.900 vs TB 0.675; Zambia vs Kenya country 0.986." src="figures/context-vs-tb-light.svg" width="100%">
 </picture>
 
-| Question | Zambia | Kenya | CODA |
-|---|---|---|---|
-| Does the pipeline reproduce published results? | ✅ 0.740 vs 0.755 | ✅ 0.658 vs 0.661 per cough | ✅ 0.684 vs 0.69–0.74 |
-| Does the cough add to the questions within the population? | +0.019 (n.s.) | −0.006 (n.s.) | +0.014 (p = 0.01) |
-| … in a new country? | −0.003 (model trained in Kenya) | −0.016 (model trained in Zambia) | +0.008 (n.s.); MG −0.076 |
-| Is the recording context easier to read than TB? | Yes (phone 0.91–0.99) | **No** (device 0.67–0.73) | Yes (country 0.90–0.94) |
+<p align="center"><img alt="CODA held-out countries: AUROC for questions only, cough only and both, and the gain from adding the cough per country." src="figures/coda/loco_auroc_and_gain.png" width="100%"></p>
+<p align="center"><img alt="t-SNE of CODA coughs: coloured by country they cluster, coloured by TB status the positive cases are scattered." src="figures/coda/tsne_country_tb.png" width="100%"></p>
+<p align="center"><img alt="One Zambian recording session on four devices: the coughs line up in time but each device has a different frequency response." src="figures/notebook/session_four_devices.png" width="100%"></p>
+<p align="center"><img alt="Zambia baselines against the published values: questionnaire 0.759 vs 0.767 on all participants, cough VGGish 0.740 vs 0.755." src="figures/baseline-auroc-light.svg" width="100%"></p>
+<p align="center"><img alt="Zambia to Kenya and Kenya to Zambia transfer: the cough drops close to chance across countries." src="figures/kenya/zambia_kenya_transfer.png" width="100%"></p>
+<p align="center"><img alt="Midterm VGGish pipeline and architecture used for the Zambia baseline." src="figures/architecture-light.svg" width="100%"></p>
 
-Cough audio holds a **real but weak** TB signal (it survives within one Zambian clinic) next to a
-**much stronger** signal from the recording context. Within one dataset a model tolerates that
-imbalance. Across countries, which differ in phones, clinics and recording environments, the
-strong signal shifts while the weak one must carry the prediction. This is a plausible
-mechanism behind drops such as the Peruvian result [3].
+The Experiment 6 result tables and notes are in [`results/e6_external/`](results/e6_external/).
 
-## 10. Discussion, limitations and risks
+</details>
 
-| Area | Issue | Mitigation |
-|---|---|---|
-| Sample size | 57 TB cases in Zambia; the Philippines has 19 | Lead with the within-country average and the pooled gain; bootstrap per country; single countries are exploratory |
-| Attribution | Country hold-out mixes device, clinic, recruitment and severity | Zambia and Kenya isolate the device; Experiments 1–3 probe the country shortcut |
-| Study design | Kenya is case-control, so absolute AUROCs are not comparable | Compare Δ and transfer, not AUROC |
-| Clip preparation | Zambia clips were padded with silence, CODA clips are 0.5 s | Experiment 6 cuts all three datasets to identical 0.5 s clips |
-| Questions | Some answers mean different things in different places (HIV, previous TB in Kenya; smoking definition in CODA) | Experiment 5 measures local recalibration for the questions too |
-| Representations | General audio features only so far | HeAR and OPERA in Experiment 4 |
-| Data governance | Private storage and Kaggle notebooks to be added to the data use statement | Amendment this week; exports stay aggregate-only |
+## 8. Discussion and limitations
 
+**The answer is conditional.** Inside CODA's held-out countries, cough audio added nothing to the
+questionnaire under any of thirteen configurations. In an independent Zambian cohort, the same kind
+of model, trained once on all CODA countries, ranked TB better than the questionnaire in a
+pre-registered test. Pooled evaluation would have hidden both halves: it overstated cough-only
+accuracy by about 0.15 AUROC and could not show that the cough's value depends on the setting.
 
+**Why Zambia differs from CODA.** The cough appears to help where it carries information comparable
+to the questionnaire's: in Zambia frozen HeAR alone outscored the questionnaire (0.715 vs 0.696),
+whereas in most CODA countries it trailed by 0.05 to 0.11, and Tanzania, where the cough was
+strongest (0.698), showed a Zambia-like gain (+0.052). The follow-ups rule out or weaken three
+alternatives: the number of coughs (E2), the Zambia-derived augmentation (E1) and country prevalence
+(C1). South Africa shows that a strong cough does not always yield a gain (cough 0.628, gain −0.024).
 
-**Rules every experiment follows**
+**What the model contributes.** Because the better source changed between settings, a clinic could
+only pick the right one after a labelled local study. The multitask model, trained once, matched or
+exceeded the best single source everywhere without knowing which it was. Its value comes from the
+health encoder, joint training and the questionnaire anchor, not from architectural detail.
 
-- **Same people, same groups.** Use `coda_folds.csv` from notebook 04 (five random folds
-  `rfold`, six held-out groups `group`). Never re-split. The file lists participant IDs, so it
-  stays in the private Kaggle session and is **never committed**.
-- **Same headline numbers.** Under leave-one-country-out, report the mean of within-country
-  AUROCs, the pooled gain Δ with its DeLong interval, and the worst country.
-- **Same operating point.** Sensitivity and specificity at a threshold fixed on the training
-  countries for 90 % sensitivity.
-- **No peeking.** Never use the held-out country's labels except for scoring (Experiment 5 is the
-  one documented exception). Settings are chosen on the random split or inner folds.
-- **Same file format.** One CSV per experiment in `results/e<N>_<name>/`, one row per number, with
-  the columns below, plus PNG figures and a short `notes.md`.
+**Deployment.** Thresholds do not travel: even the questionnaire lost 13 to 16 points of sensitivity
+when its threshold moved between countries, so any triage tool needs **local calibration**, with
+which the multitask model cleared 11 points more people without TB (E5). The cough's value
+concentrates in **people with few classic symptoms**, suggesting targeted support rather than a
+universal add-on.
 
-| Column | Example | Meaning |
-|---|---|---|
-| `experiment` | `e1` | Experiment number |
-| `variant` | `rebalanced` | Version within the experiment |
-| `representation` | `vggish` | `mfcc`, `spectrogram`, `vggish`, `hear`, `opera` |
-| `protocol` | `loco` | `random`, `loco` or `external` |
-| `test_group` | `MG` | Held-out group, country, subgroup or `pooled` |
-| `model` | `A` | `B`, `audio`, `A`, or a named reference model |
-| `n_people`, `n_tb` | `157`, `75` | Size of the test set |
-| `auroc`, `auroc_lo`, `auroc_hi` | `0.685`, `0.60`, `0.77` | AUROC with 95 % bootstrap interval |
-| `delta`, `delta_lo`, `delta_hi`, `p` | `-0.076`, `-0.12`, `-0.04`, `0.001` | Gain A − B with DeLong interval (B and A rows) |
-| `sens_frozen`, `spec_frozen` | `1.00`, `0.00` | At the threshold fixed on training data |
-| `seed`, `notebook_version` | `42`, `v7` | To reproduce the run |
+**Limitations.**
 
-**Dropped from earlier plans:** adversarial training against country (replaced by Experiment 3),
-pitch and voice-quality features, forced coughs (not in the data use statement; inconclusive in
-Kenya), CODA longitudinal coughs, a CODA device-swap analysis (no device labels), and full
-fine-tuning of every encoder (reduced to Experiment 8).
+- The confirmatory claim is limited to **ranking in Zambia** (H1); everything after Gate 4 is
+  exploratory and post hoc.
+- The three Zambian phones are not independent replications (the same 325 people recorded at once).
+- Kenya, a case-control design with passive coughs and 21 participants lost to missing files, did
+  not replicate the gain.
+- Country hold-out mixes device, clinic, recruitment and disease severity; augmentation can only
+  address recording differences.
+- The augmentation bank used phone responses estimated from Zambian audio (disclosed; E1 shows the
+  result does not depend on it).
+- Labels are imperfect (trace-grade Xpert), samples are modest (57 TB cases in Zambia), Uganda
+  dominated validation, and CODA contains only solicited clinic coughs on Android phones.
+- Absolute performance (AUROC 0.75; specificity 0.40 at 90 % sensitivity with local calibration)
+  remains far below the WHO target of 70 % specificity.
 
-**Path to publication.** The course report becomes the first draft of a paper, working title
-*What survives a change of country? Cough audio for TB triage under country shift*, with a
-preprint after the course and Interspeech 2027 as the main target venue. Before submitting
-anywhere, check CODA's conditions for publications.
+**Future directions.** (1) How many labelled local patients restore 90 % sensitivity with useful
+specificity. (2) Match participants on symptoms and HIV status before measuring Δ, and compare the
+same people's clinic and home coughs. (3) Prospectively test gating the cough by symptom profile.
+(4) More external cohorts, starting with Peru [3]. (5) Richer cough decoders, such as temporal
+models over HeAR's patch tokens.
 
-## 11. Repository structure
+## 9. Repository structure
 
 ```
 IDL_F26_CoughTB/
-├── README.md                               # this document
+├── README.md
 ├── docs/
-│   └── progress_report.pdf                 # midterm progress report (Zambia stage)
-├── notebooks/
-│   ├── 01_zambia_baseline.ipynb            # Zambia: audit, segmentation, cohort, Baselines B and C1
-│   ├── 02_embedding_analysis.ipynb         # Zambia: phone vs TB probes, same-cough distances, unseen phone
-│   ├── 03_kenya_tbscreen_baselines.ipynb   # Kenya: baselines, reproduction, device analysis, Zambia ↔ Kenya
-│   ├── 04_coda_leave_one_country_out.ipynb # CODA: random split, leave-one-country-out, country probe
-│   └── 05_hear_encoders.ipynb              # CODA: Experiment 4, HeAR encoder (Odunayo)
+│   ├── final_report.pdf                       # final report (24 pages)
+│   └── progress_report.pdf                    # midterm progress report
+├── notebooks/                                 # index: notebooks/README.md
+│   ├── phase2_multitask/                      # ★ main pipeline
+│   │   ├── 08_stage1_spectral_analysis.ipynb
+│   │   ├── 09_stage2_augmentation_and_hear_bank.ipynb
+│   │   ├── 11_stage3_multitask_model.ipynb    # ★ the multitask model
+│   │   └── 12_gate4_external_test.ipynb       # ★ confirmatory test
+│   ├── ablations/
+│   │   ├── 10_stage3_step1_fusion_rules.ipynb
+│   │   ├── 13_gate4_followup_e1_e5.ipynb      # code only (no saved outputs)
+│   │   └── 14_gate4_followup_c1_c3.ipynb      # code only (no saved outputs)
+│   ├── phase1_diagnosis/                      # 01–06b and 04c
+│   └── archive/                               # an earlier run of notebook 11
 ├── figures/
-│   ├── *-{light,dark}.svg                  # generated by scripts/make_figures.py
-│   ├── *.png                               # figures from the progress report
-│   ├── notebook/                           # Zambia figures from notebooks 01 and 02
-│   ├── kenya/                              # figures from notebook 03
-│   └── coda/                               # figures from notebook 04 (aggregate only)
-├── scripts/
-│   └── make_figures.py                     # regenerates the SVG figures
-└── .gitignore                              # keeps audio, features, bundles, weights and fold files out
+│   ├── *-{light,dark}.svg                     # generated by scripts/make_figures.py
+│   ├── phase1/  phase2/  ablations/           # figures from the Phase II notebooks
+│   └── notebook/  kenya/  coda/               # figures from the Phase I notebooks
+├── results/e6_external/                       # Experiment 6 aggregate tables and notes
+├── scripts/make_figures.py                    # regenerates every SVG figure
+└── .gitignore                                 # keeps data, features, weights and participant files out
 ```
 
-No dataset files are included. Everything the notebooks need is read from Kaggle or the team's
-private storage at run time.
+## 10. Reproducing the results
 
-## 12. Reproducing the results
+All notebooks run as **private Kaggle notebooks** with Internet on.
 
-All five notebooks are written for **private Kaggle notebooks** with **Internet on**.
-
-| Notebook | Add data / secrets | Accelerator |
+| Secret | Needed by | What it is |
 |---|---|---|
-| 01 Zambia | Dataset `googlehealthai/google-health-ai` | GPU T4. Run first with `FAST_MODE = True` (≈ 1–2 h), then `False` for the full protocol |
-| 02 Embedding analysis | The `zambia_features_mel` bundle exported by notebook 01 | None needed |
-| 03 Kenya | Secret `AZURE_STORAGE_CONNECTION_STRING`; the notebook 01 Zambia bundles; optionally the TBscreen code folder for the published T1 folds | GPU T4 |
-| 04 CODA | Secret `AZURE_STORAGE_CONNECTION_STRING` (personal read-only token for the `coda` container) | GPU T4 (only Step 6) |
-| 05 HeAR encoder | Secrets `AZURE_STORAGE_CONNECTION_STRING` and `HF_TOKEN` (needs approved access to `google/hear-pytorch`) | GPU T4 |
+| `AZURE_STORAGE_CONNECTION_STRING` | 03–14 | Personal read-only token for the private `coda` and `tbscreen` containers |
+| `HF_TOKEN` | 05, 06, 09, 12, 13, 14 | Hugging Face token with approved access to `google/hear-pytorch` |
 
-To run notebook 04 you must be certified for CODA on Synapse and named in the data use
-statement. Make a **private** copy of the notebook, add the secret under *Add-ons → Secrets*,
-and run it once to create the cached waveforms, embeddings and `coda_folds.csv` used by every
-experiment. Its export bundle `coda_results.zip` holds aggregate tables and figures only.
+To run anything on CODA you must be certified on Synapse and named in the data use statement.
+Notebooks 06, 09 and 12–14 also need the Zambia bundles exported by notebook 01
+(`zambia_segmented_coughs`, `zambia_metadata_cohort`) attached as a private Kaggle dataset.
 
-To rebuild the generated SVG figures:
+**Order for the main pipeline.** `09` (on a GPU; writes the HeAR embedding bank
+`v1/stage2_bank/hear_bank_9772_4.npz` to the private container) → `10` and `11` (read the bank) →
+`12` (Gate 4; retrains on all of CODA, then reads Zambia and Kenya once) → `13`, `14` (exploratory
+follow-ups on Gate 4's pipeline). Notebook 08 is an independent analysis of the raw 44.1 kHz clips.
+Each notebook writes an aggregate-only results zip to `/kaggle/working/`.
+
+To rebuild the SVG figures (deterministic, so regenerating them creates no diff):
 
 ```bash
 pip install matplotlib
@@ -815,38 +612,46 @@ pip install matplotlib
 python scripts/make_figures.py
 ```
 
-## 13. References
+## 11. References
 
 1. World Health Organization. *High-Priority Target Product Profiles for New Tuberculosis Diagnostics.* WHO, 2014.
 2. D. Jaganath et al. "Accelerating cough-based algorithms for pulmonary tuberculosis screening: Results from the CODA TB DREAM Challenge." *Open Forum Infectious Diseases* 12(10), 2025.
 3. A. J. Zimmer et al. "External validation of cough-based algorithms for pulmonary tuberculosis screening from the CODA TB DREAM Challenge using cough data from Peru." *Scientific Reports*, 2026.
-4. W. Zhang, T. Teijeiro, J. Thevenot, D. Atienza. "Why ML-based cough models do not generalize: A systematic cross-dataset evaluation for tuberculosis screening." arXiv:2608.25846, 2026. Code: [esl-epfl/tb-cough-generalization](https://github.com/esl-epfl/tb-cough-generalization).
+4. W. Zhang, T. Teijeiro, J. Thevenot, D. Atienza. "Why ML-based cough models do not generalize: A systematic cross-dataset evaluation for tuberculosis screening." arXiv:2608.25846, 2026.
 5. M. Sharma et al. "TBscreen: A passive cough classifier for tuberculosis screening with a controlled dataset." *Science Advances* 10(1), 2024.
-6. S. Hershey et al. "CNN architectures for large-scale audio classification." *ICASSP*, 2017.
-7. S. Baur et al. "HeAR: Health acoustic representations." arXiv:2403.02522, 2024.
-8. Y. Zhang et al. "Towards open respiratory acoustic foundation models: Pretraining and benchmarking." *NeurIPS Datasets and Benchmarks*, 2024.
-9. E. J. Hu et al. "LoRA: Low-rank adaptation of large language models." *ICLR*, 2022.
-10. H. Coppock et al. "Audio-based AI classifiers show no evidence of improved COVID-19 screening over simple symptoms checkers." *Nature Machine Intelligence* 6(2), 2024.
-11. G. P. Kafentzis, E. Selisios. "Tuberculosis screening from cough audio: Baseline models, clinical variables, and uncertainty quantification." *Sensors* 26(4), 2026.
-12. R. A. Buyung, W. Nugroho. "Multimodal deep learning for tuberculosis detection using cough audio and clinical data with health acoustic representations (HeAR)." *IJACSA* 16(10), 2025.
-13. S. Huddart et al. "Solicited cough sound analysis for tuberculosis triage testing: The CODA TB DREAM Challenge dataset." *Scientific Data* 11, 2024.
-14. E. R. DeLong, D. M. DeLong, D. L. Clarke-Pearson. "Comparing the areas under two or more correlated receiver operating characteristic curves: A nonparametric approach." *Biometrics* 44(3), 1988.
-15. B. Elizalde, S. Deshmukh, H. Wang. "Natural language supervision for general-purpose audio representations." *ICASSP*, 2024.
+6. S. Huddart et al. "Solicited cough sound analysis for tuberculosis triage testing: The CODA TB DREAM Challenge dataset." *Scientific Data* 11, 2024.
+7. G. P. Kafentzis, E. Selisios. "Tuberculosis screening from cough audio: Baseline models, clinical variables, and uncertainty quantification." *Sensors* 26(4), 2026.
+8. G. Frost, G. Theron, T. Niesler. "TB or not TB? Acoustic cough analysis for tuberculosis classification." *Interspeech*, 2022.
+9. Z. Lu et al. "DeepGB-TB: A risk-balanced cross-attention gradient-boosted convolutional network for rapid, interpretable tuberculosis screening." *AAAI*, 2026; arXiv:2508.02741.
+10. S. Baur et al. "HeAR: Health acoustic representations." arXiv:2403.02522, 2024.
+11. Y. Zhang et al. "Towards open respiratory acoustic foundation models: Pretraining and benchmarking." *NeurIPS Datasets and Benchmarks*, 2024.
+12. E. J. Hu et al. "LoRA: Low-rank adaptation of large language models." *ICLR*, 2022.
+13. S. Hershey et al. "CNN architectures for large-scale audio classification." *ICASSP*, 2017.
+14. H. Coppock et al. "Audio-based AI classifiers show no evidence of improved COVID-19 screening over simple symptoms checkers." *Nature Machine Intelligence* 6(2), 2024.
+15. J.-W. Kim et al. "Stethoscope-guided supervised contrastive learning for cross-domain adaptation on respiratory sound classification." *ICASSP*, 2024.
+16. T. Morocutti et al. "Device-robust acoustic scene classification via impulse response augmentation." *EUSIPCO*, 2023.
+17. V. Lostanlen et al. "Per-channel energy normalization: Why and how." *IEEE Signal Processing Letters* 26(1), 2019.
+18. W. Wang, D. Tran, M. Feiszli. "What makes training multi-modal classification networks hard?" *CVPR*, 2020.
+19. M. Ilse, J. M. Tomczak, M. Welling. "Attention-based deep multiple instance learning." *ICML*, 2018.
+20. T.-Y. Lin et al. "Focal loss for dense object detection." *ICCV*, 2017.
+21. E. R. DeLong, D. M. DeLong, D. L. Clarke-Pearson. "Comparing the areas under two or more correlated receiver operating characteristic curves: A nonparametric approach." *Biometrics* 44(3), 1988.
 
-## 15. Acknowledgements
+## 12. Team and acknowledgements
 
-- **CODA TB DREAM:** data from the CODA TB DREAM Challenge consortium, accessed through Synapse
-  (`syn39711065`) under a data use agreement. We thank the participants and the study teams in
-  all seven countries.
-- **Zambia CIDRZ:** data collected by CIDRZ with Google Health AI, distributed on Kaggle
-  (`googlehealthai/google-health-ai`).
-- **Kenya TBscreen:** Sharma et al. [5].
-- The cough extractor, relabelling log and Zambia training recipe come from **Zhang et al.
-  (2026)**, [esl-epfl/tb-cough-generalization](https://github.com/esl-epfl/tb-cough-generalization)
-  (MIT licence). The VGGish front end is ported from Google's AudioSet `mel_features.py` /
-  `vggish_input.py` (Apache 2.0); pretrained weights from
-  [harritaylor/torchvggish](https://github.com/harritaylor/torchvggish).
+| Member | Contributions |
+|---|---|
+| **Martin Koome** | Project lead; shared evaluation harness; Phase I shortcut and bacterial-load analyses; questionnaire branch, fusion models and losses; statistics; write-up lead |
+| **Yusuf Olaniyi** | Per-country standardisation and noise diagnosis; Stage 1 spectral analysis; clinical-rule thresholds; calibration; methods write-up |
+| **Michael Quaicoe** | External datasets (Zambia, Kenya) and external tests; Stage 2 augmentation and Zambia phone responses; Gate 4 runs; augmentation write-up |
+| **Odunayo Akinlade** | HeAR and OPERA encoders; LoRA adaptation; the augmented embedding bank; cough-branch decoders and pooling; architecture write-up |
+
+- **Data:** the CODA TB DREAM Challenge consortium (Synapse `syn39711065`, under a data use
+  agreement); CIDRZ and Google Health AI for the Zambia data; Sharma et al. for TBscreen [5].
+- **Code reused:** Zhang et al.'s cough extractor, relabelling log and Zambia training recipe
+  ([esl-epfl/tb-cough-generalization](https://github.com/esl-epfl/tb-cough-generalization), MIT);
+  Google's AudioSet VGGish front end (Apache 2.0); VGGish weights from
+  [harritaylor/torchvggish](https://github.com/harritaylor/torchvggish); HeAR (`google/hear-pytorch`).
+- **AI use:** Claude (Anthropic) assisted with literature search, analysis design, notebook code and
+  drafting. Every analysis notebook was validated on synthetic data with planted effects, and every
+  reported number comes from the team's own Kaggle runs. See the report for the errors this caught.
 - Course staff of 11-785 Introduction to Deep Learning at Carnegie Mellon University.
-
-**Team and workstreams:** Martin Koome (shortcut and statistics), Odunayo Akinlade (encoders),
-Yusuf Olaniyi (fixes and local data), Michael Quaicoe (external data).

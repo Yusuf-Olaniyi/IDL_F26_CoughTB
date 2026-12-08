@@ -3,13 +3,17 @@
     python scripts/make_figures.py
 
 Outputs (written to ./figures):
-    architecture-{light,dark}.svg   - preprocessing pipeline and the VGGish + TB-head network
-    baseline-auroc-{light,dark}.svg - our baselines against Zhang et al. (2026)
-    probe-{light,dark}.svg          - what a linear probe recovers from the cough features (Zambia)
-    gain-forest-{light,dark}.svg    - gain from adding the cough, every dataset and setting
-    context-vs-tb-{light,dark}.svg  - recording context versus TB status, all three datasets
+    multitask-model-{light,dark}.svg  - the questionnaire-anchored multitask model (report Figure 2)
+    gate4-{light,dark}.svg            - Gate 4 external test (report Figure 6)
+    country-shortcut-{light,dark}.svg - cough AUROC pooled vs inside countries (report Figure 3a, Table 6)
+    architecture-{light,dark}.svg     - midterm: preprocessing pipeline and the VGGish + TB-head network
+    baseline-auroc-{light,dark}.svg   - midterm: our baselines against Zhang et al. (2026)
+    probe-{light,dark}.svg            - midterm: what a linear probe recovers from the cough features (Zambia)
+    gain-forest-{light,dark}.svg      - Phase I: gain from adding the cough, every dataset and setting
+    context-vs-tb-{light,dark}.svg    - Phase I: recording context versus TB status, all three datasets
 
-Every number below is copied from the printed outputs of the four notebooks in notebooks/.
+Every number below is copied from the printed outputs of the notebooks in notebooks/ or, where a
+notebook is not in the repository yet, from the final report (docs/final_report.pdf).
 """
 
 import os
@@ -235,7 +239,7 @@ def _style(ax, fig, t):
 def _rc():
     plt.rcParams.update({"font.family": "sans-serif",
                          "font.sans-serif": ["Segoe UI", "Helvetica", "Arial", "DejaVu Sans"],
-                         "svg.fonttype": "none"})
+                         "svg.fonttype": "none", "svg.hashsalt": "coughtb"})
 
 
 def baseline_svg(t, path):
@@ -267,7 +271,7 @@ def baseline_svg(t, path):
     ax.set_title("Baselines on Zambia CIDRZ against the published values", loc="left",
                  color=t["ink"], fontsize=13, fontweight="bold", pad=14)
     fig.tight_layout()
-    fig.savefig(path, format="svg", facecolor=t["surface"])
+    fig.savefig(path, format="svg", metadata={"Date": None}, facecolor=t["surface"])
     plt.close(fig)
 
 
@@ -300,15 +304,15 @@ def probe_svg(t, path):
     ax.set_title("The features encode the phone far better than TB", loc="left",
                  color=t["ink"], fontsize=13, fontweight="bold", pad=14)
     fig.tight_layout()
-    fig.savefig(path, format="svg", facecolor=t["surface"])
+    fig.savefig(path, format="svg", metadata={"Date": None}, facecolor=t["surface"])
     plt.close(fig)
 
 
 def gain_forest_svg(t, path):
     """Gain from adding the cough (AUROC(A) - AUROC(B), DeLong 95 % CI) in every setting run so far.
 
-    Zambia and Kenya rows: notebooks/03 Step 10 (pretrained VGGish + linear probe).
-    CODA rows: notebooks/04 Steps 7-8 (pretrained VGGish).
+    Zambia and Kenya rows: notebooks/phase1_diagnosis/03 Step 10 (pretrained VGGish + linear probe).
+    CODA rows: notebooks/phase1_diagnosis/04 Steps 7-8 (pretrained VGGish).
     """
     _rc()
     rows = [  # (label, delta, lo, hi, kind)
@@ -345,13 +349,13 @@ def gain_forest_svg(t, path):
     ax.set_title("Adding the cough to the questionnaire: gain with 95 % DeLong CI", loc="left",
                  color=t["ink"], fontsize=13, fontweight="bold", pad=14)
     fig.tight_layout()
-    fig.savefig(path, format="svg", facecolor=t["surface"])
+    fig.savefig(path, format="svg", metadata={"Date": None}, facecolor=t["surface"])
     plt.close(fig)
 
 
 def context_svg(t, path):
     """Recording context versus TB status from the same pretrained-VGGish features (linear probes,
-    unseen participants). Sources: notebooks/02 Section 3, notebooks/03 Steps 8 and 10, notebooks/04 Step 9."""
+    unseen participants). Sources: notebooks/phase1_diagnosis/ 02 Section 3, 03 Steps 8 and 10, 04 Step 9."""
     _rc()
     groups = ["Zambia\nphone (3 models)", "Kenya\ndevice (phone + 2 mics)", "CODA\ncountry (7, same app)",
               "Zambia vs Kenya\ncountry"]
@@ -379,13 +383,221 @@ def context_svg(t, path):
     ax.set_title("A cough reveals where it was recorded more easily than TB", loc="left",
                  color=t["ink"], fontsize=13, fontweight="bold", pad=14)
     fig.tight_layout()
-    fig.savefig(path, format="svg", facecolor=t["surface"])
+    fig.savefig(path, format="svg", metadata={"Date": None}, facecolor=t["surface"])
+    plt.close(fig)
+
+
+# --------------------------------------------------------------------------- #
+# Phase II: the multitask model, Gate 4 and the country shortcut
+# --------------------------------------------------------------------------- #
+def multitask_svg(t):
+    """The multitask model for one participant (report Figure 2, notebooks/phase2_multitask/11)."""
+    W, H = 1000, 600
+    out = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
+        f'font-family=\'{FONT}\' role="img" aria-labelledby="title desc">',
+        '<title id="title">The questionnaire-anchored multitask model</title>',
+        '<desc id="desc">Each cough is encoded by frozen HeAR into 512 numbers, projected to 64, and a '
+        "participant's coughs are pooled with attention into a 64-number summary. The questionnaire is "
+        "imputed, standardised and mapped to 32 numbers. A fusion head on the 96 joined numbers outputs the "
+        "probability of TB, which is referred if it exceeds a threshold set for 90 percent sensitivity. "
+        "During training only, an audio head and a questionnaire head add auxiliary losses with weight 0.3, "
+        "each cough is drawn from its clean or augmented embeddings, and people are reweighted so every "
+        "country has a 50 percent TB rate. 39,524 trained parameters; HeAR is frozen.</desc>",
+        f'<defs><marker id="mt-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
+        f'orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{t["muted"]}"/></marker></defs>',
+        f'<rect width="{W}" height="{H}" rx="16" fill="{t["surface"]}"/>',
+    ]
+
+    def text(x, y, s, size=12.5, fill=None, weight=400, anchor="middle", family=None):
+        fam = f" font-family='{family}'" if family else ""
+        out.append(f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" font-weight="{weight}" '
+                   f'fill="{fill or t["ink"]}" text-anchor="{anchor}"{fam}>{s}</text>')
+
+    def box(x, y, w, h, title, big, sub, kind="panel"):
+        fill, stroke, dash = t["panel"], t["axis"], ""
+        if kind == "frozen":
+            fill, stroke, dash = t["neutral"], t["muted"], ""
+        elif kind == "branch":
+            fill, stroke = t["s1_soft"], t["s1"]
+        elif kind == "fusion":
+            fill, stroke = t["s2_soft"], t["s2"]
+        elif kind == "aux":
+            fill, stroke, dash = t["surface"], t["muted"], ' stroke-dasharray="5 4"'
+        elif kind == "out":
+            fill, stroke = t["s3"], t["s3"]
+        out.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" fill="{fill}" stroke="{stroke}" '
+                   f'stroke-width="1.5"{dash}/>')
+        ink = "#ffffff" if kind == "out" else t["ink"]
+        text(x + w / 2, y + 22, title, 12.5, ink, 600)
+        if big:
+            text(x + w / 2, y + 44, big, 12.5, ink, 700, family=MONO)
+        if sub:
+            text(x + w / 2, y + 63, sub, 10.5, "#ffffff" if kind == "out" else t["ink2"])
+
+    def arrow(x1, y1, x2, y2):
+        out.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{t["muted"]}" '
+                   f'stroke-width="1.5" marker-end="url(#mt-arrow)"/>')
+
+    def elbow(x1, y1, x2, y2):
+        mx = (x1 + x2) / 2
+        out.append(f'<path d="M{x1:.1f},{y1:.1f} L{mx:.1f},{y1:.1f} L{mx:.1f},{y2:.1f} L{x2:.1f},{y2:.1f}" '
+                   f'fill="none" stroke="{t["muted"]}" stroke-width="1.5" marker-end="url(#mt-arrow)"/>')
+
+    bw, bh = 128, 76
+    xs = [28, 180, 332, 484, 636]
+    yc, yq, yf = 92, 300, 196
+
+    text(28, 44, "(a) COUGH BRANCH · one summary per person", 12, t["muted"], 700, "start")
+    box(xs[0], yc, bw, bh, "Cough audio", "m × 0.5 s", "repeated to 2 s")
+    box(xs[1], yc, bw, bh, "HeAR (frozen)", "m × 512", "ViT-L, ~300 M params", "frozen")
+    box(xs[2], yc, bw, bh, "Projection", "512 → 64", "LayerNorm · Linear · GELU", "branch")
+    box(xs[3], yc, bw, bh, "Attention", "64 → 32 → 1", "tanh · softmax over coughs", "branch")
+    box(xs[4], yc, bw, bh, "Pool Σ αᵢⱼ zᵢⱼ", "hᵢ ∈ ℝ⁶⁴", "person summary", "branch")
+    for a, b in zip(xs, xs[1:]):
+        arrow(a + bw + 2, yc + bh / 2, b - 3, yc + bh / 2)
+
+    text(28, yq - 14, "(b) QUESTIONNAIRE BRANCH", 12, t["muted"], 700, "start")
+    box(xs[0], yq, bw, bh, "Questionnaire", "9 or 13 items", "age, sex, HIV, cough…")
+    box(xs[1], yq, bw, bh, "Impute + scale", "median · z", "training statistics only")
+    box(xs[2], yq, bw, bh, "Linear + GELU", "9 → 32", "dropout 0.2", "branch")
+    box(xs[4], yq, bw, bh, "Questionnaire", "gᵢ ∈ ℝ³²", "summary", "branch")
+    arrow(xs[0] + bw + 2, yq + bh / 2, xs[1] - 3, yq + bh / 2)
+    arrow(xs[1] + bw + 2, yq + bh / 2, xs[2] - 3, yq + bh / 2)
+    arrow(xs[2] + bw + 2, yq + bh / 2, xs[4] - 3, yq + bh / 2)
+
+    fx, fw = 806, 150
+    text(fx, 44, "(c) FUSION AND DECISION", 12, t["muted"], 700, "start")
+    box(fx, yf, fw, bh, "Fusion head", "96 → 32 → 1", "on [hᵢ ; gᵢ], GELU", "fusion")
+    box(fx, yf + 118, fw, 74, "P(TB) = ŷᶠ", "refer if ≥ τ", "τ set for 90 % sensitivity", "out")
+    arrow(fx + fw / 2, yf + bh + 2, fx + fw / 2, yf + 115)
+    box(fx, yc - 4, fw, 62, "Audio head", "64 → 1", "", "aux")
+    box(fx, yq + 96, fw, 62, "Question head", "32 → 1", "", "aux")
+    text(fx + fw / 2, yc + 52, "training only", 10.5, t["muted"])
+    text(fx + fw / 2, yq + 96 + 56, "training only", 10.5, t["muted"])
+
+    hx, hy, gy = xs[4] + bw, yc + bh / 2, yq + bh / 2
+    elbow(hx + 2, hy, fx - 3, yf + 26)
+    elbow(hx + 2, gy, fx - 3, yf + 50)
+    arrow(hx + 2, hy - 14, fx - 3, yc + 20)
+    elbow(hx + 2, gy + 14, fx - 3, yq + 96 + 31)
+
+    ty = 478
+    out.append(f'<rect x="28" y="{ty}" width="{W - 56}" height="104" rx="12" fill="{t["s2_soft"]}" '
+               f'stroke="{t["s2"]}" stroke-width="1.5" stroke-dasharray="5 4"/>')
+    text(46, ty + 26, "Training only", 12.5, t["ink"], 700, "start")
+    lines = [
+        "Augmented copies: each epoch, every cough is drawn from its clean HeAR vector or one of four augmented copies (Stage 2 bank).",
+        "Rebalancing: person weights wᵢ = n꜀ / (2 n꜀,ᵧ), so every training country has a 50 % TB rate and recognising a country earns nothing.",
+        "Loss: L = ℓ(ŷᶠ, y) + 0.3 · [ ℓ(ŷᵃ, y) + ℓ(ŷ𝑞, y) ]  (Gradient Blending). AdamW 1e-3, 3 seeds averaged. 39,524 trained parameters; HeAR frozen.",
+    ]
+    for k, s in enumerate(lines):
+        text(46, ty + 50 + 20 * k, s, 11.5, t["ink2"], 400, "start")
+
+    out.append("</svg>")
+    return "\n".join(out)
+
+
+def gate4_svg(t, path):
+    """Gate 4 (report Figure 6), numbers from notebooks/phase2_multitask/12 Section 11."""
+    _rc()
+    sets = ["Zambia\n(all phones)", "Phone A", "Phone B", "Phone C", "Kenya\n(case-control)"]
+    models = [  # name, colour key, AUROCs per dataset
+        ("questionnaire", "neutral", [0.696, 0.693, 0.703, 0.696, 0.668]),
+        ("frozen HeAR", "s1", [0.715, 0.712, 0.694, 0.691, 0.599]),
+        ("rebalanced cough branch", "s3", [0.741, 0.731, 0.728, 0.746, 0.585]),
+        ("multitask", "s2", [0.749, 0.742, 0.750, 0.759, 0.681]),
+    ]
+    gains = [(0.053, 0.020, 0.086), (0.049, 0.018, 0.082), (0.047, 0.014, 0.080), (0.063, 0.028, 0.099),
+             (0.013, -0.037, 0.068)]
+
+    fig, (ax, bx) = plt.subplots(1, 2, figsize=(11.6, 4.4), dpi=100, gridspec_kw={"width_ratios": [1.7, 1]})
+    for a in (ax, bx):
+        _style(a, fig, t)
+    w = 0.2
+    for k, (name, col, vals) in enumerate(models):
+        xs = [i + (k - 1.5) * w for i in range(len(sets))]
+        ax.bar(xs, vals, w, color=t[col], label=name)
+    ax.set_xticks(range(len(sets)), sets)
+    ax.set_ylim(0.55, 0.80)
+    ax.set_ylabel("AUROC (trained on all of CODA)", color=t["ink2"], fontsize=10.5)
+    leg = ax.legend(loc="upper center", frameon=False, fontsize=9.5, ncol=2)
+    for txt in leg.get_texts():
+        txt.set_color(t["ink2"])
+    ax.set_title("(a) Every model on the external cohorts", loc="left", color=t["ink"], fontsize=12,
+                 fontweight="bold", pad=10)
+
+    bx.grid(axis="y", visible=False)
+    bx.grid(axis="x", color=t["grid"], lw=1)
+    n = len(sets)
+    for i, (d, lo, hi) in enumerate(gains):
+        y = n - 1 - i
+        col = t["s2"] if lo > 0 else t["muted"]
+        bx.plot([lo, hi], [y, y], color=col, lw=2.4, solid_capstyle="round")
+        bx.plot(d, y, "o", ms=8, color=col, mec=t["surface"], mew=2, zorder=5)
+        bx.text(hi + 0.006, y, f"{d:+.3f}", va="center", color=t["ink"], fontsize=10, fontweight="bold")
+    bx.axvline(0, color=t["muted"], lw=1.2, ls="--")
+    bx.set_yticks(range(n), [s.replace("\n", " ") for s in sets][::-1])
+    bx.set_xlim(-0.06, 0.14)
+    bx.set_xlabel("multitask − questionnaire (95 % CI)", color=t["ink2"], fontsize=10.5)
+    bx.set_title("(b) Confirmatory comparison (H1)", loc="left", color=t["ink"], fontsize=12,
+                 fontweight="bold", pad=10)
+    fig.tight_layout()
+    fig.savefig(path, format="svg", metadata={"Date": None}, facecolor=t["surface"])
+    plt.close(fig)
+
+
+def shortcut_svg(t, path):
+    """Country shortcut test (report Figure 3a and Table 6)."""
+    _rc()
+    rows = [  # encoder, pooled (random split), within countries (random split), within held-out countries
+        ("VGGish (pretrained)", 0.684, 0.530, 0.509),
+        ("MFCC summary", 0.676, 0.540, 0.535),
+        ("Published CODA features (261)", 0.696, 0.548, 0.548),
+        ("OPERA-CT", 0.709, 0.578, 0.588),
+        ("HeAR", 0.725, 0.621, 0.623),
+    ]
+    fig, ax = plt.subplots(figsize=(9.2, 4.4), dpi=100)
+    _style(ax, fig, t)
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", color=t["grid"], lw=1)
+    for i, (name, pooled, within, held) in enumerate(rows):
+        y = len(rows) - 1 - i
+        ax.plot([held, pooled], [y, y], color=t["axis"], lw=2, zorder=1)
+        ax.plot(pooled, y, "o", ms=9, color=t["neutral"], mec=t["muted"], zorder=3,
+                label="all countries mixed" if i == 0 else None)
+        ax.plot(within, y, "o", ms=9, mfc=t["surface"], mec=t["s1"], mew=2, zorder=4,
+                label="inside a training country" if i == 0 else None)
+        ax.plot(held, y, "o", ms=9, color=t["s1"], mec=t["surface"], mew=1.5, zorder=5,
+                label="inside a held-out country" if i == 0 else None)
+        ax.text(pooled + 0.006, y, f"{pooled:.3f}", va="center", color=t["ink2"], fontsize=9.5)
+        ax.text(min(held, within) - 0.008, y, f"{held:.3f}", va="center", ha="right", color=t["ink"],
+                fontsize=9.5, fontweight="bold")
+    ax.axvline(0.5, color=t["muted"], lw=1.2, ls="--")
+    ax.axvline(0.690, color=t["s2"], lw=1.4, ls=":")
+    ax.text(0.687, len(rows) - 0.45, "questionnaire inside a country (0.690)", color=t["s2"], fontsize=9.5,
+            ha="right")
+    ax.set_yticks(range(len(rows)), [r[0] for r in rows][::-1])
+    ax.set_xlim(0.44, 0.76)
+    ax.set_ylim(-0.6, len(rows) - 0.2)
+    ax.set_xlabel("cough-only AUROC on CODA (bold: inside a held-out country)", color=t["ink2"], fontsize=10.5)
+    leg = ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=3, frameon=False, fontsize=9.5)
+    for txt in leg.get_texts():
+        txt.set_color(t["ink2"])
+    ax.set_title("Cough scores collapse once the country cannot help", loc="left", color=t["ink"],
+                 fontsize=13, fontweight="bold", pad=12)
+    fig.tight_layout()
+    fig.savefig(path, format="svg", metadata={"Date": None}, facecolor=t["surface"])
     plt.close(fig)
 
 
 def main():
     os.makedirs(FIGURES, exist_ok=True)
     for mode, t in THEMES.items():
+        with open(os.path.join(FIGURES, f"multitask-model-{mode}.svg"), "w", encoding="utf-8") as f:
+            f.write(multitask_svg(t))
+        gate4_svg(t, os.path.join(FIGURES, f"gate4-{mode}.svg"))
+        shortcut_svg(t, os.path.join(FIGURES, f"country-shortcut-{mode}.svg"))
         with open(os.path.join(FIGURES, f"architecture-{mode}.svg"), "w", encoding="utf-8") as f:
             f.write(architecture_svg(t))
         baseline_svg(t, os.path.join(FIGURES, f"baseline-auroc-{mode}.svg"))
